@@ -1,0 +1,105 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-slate-50 text-slate-900 antialiased;
+}
+
+/* Reader EPUB & Markdown typography */
+.ebook-prose p {
+  margin-bottom: 1.15em;
+  line-height: inherit;
+}
+
+.ebook-prose h1,
+.ebook-prose h2,
+.ebook-prose h3,
+.ebook-prose h4 {
+  font-weight: 700;
+  line-height: 1.35;
+  margin-top: 1.4em;
+  margin-bottom: 0.65em;
+}
+
+.ebook-prose h1 {
+  font-size: 1.55em;
+}
+
+.ebook-prose h2 {
+  font-size: 1.3em;
+}
+
+.ebook-prose h3 {
+  font-size: 1.15em;
+}
+
+.ebook-prose blockquote {
+  border-left: 3px solid currentColor;
+  padding-left: 1rem;
+  opacity: 0.85;
+  margin: 1.2em 0;
+}
+
+.ebook-prose pre {
+  overflow-x: auto;
+  padding: 1rem;
+  border-radius: 0.5rem;
+  background: rgba(15, 23, 42, 0.08);
+  font-size: 0.88em;
+  margin: 1.2em 0;
+}
+
+.ebook-prose code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.9em;
+}
+
+.ebook-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 0.5rem;
+  margin: 1.25rem auto;
+  display: block;
+}
+
+.ebook-prose ul,
+.ebook-prose ol {
+  margin: 1em 0;
+  padding-left: 1.6em;
+}
+
+.ebook-prose ul {
+  list-style-type: disc;
+}
+
+.ebook-prose ol {
+  list-style-type: decimal;
+}
+
+.ebook-prose li {
+  margin-bottom: 0.4em;
+}
+
+.ebook-prose table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 1.25em 0;
+  font-size: 0.92em;
+}
+
+.ebook-prose th,
+.ebook-prose td {
+  border: 1px solid rgba(148, 163, 184, 0.4);
+  padding: 0.5em 0.75em;
+  text-align: left;
+}
