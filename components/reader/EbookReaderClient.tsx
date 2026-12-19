@@ -1071,9 +1071,11 @@ export function EbookReaderClient({
                     {renderChapterNavBar("top")}
                     {currentChapter && (
                       <>
-                        <h2 className="mb-6 text-center font-serif text-2xl font-bold">
-                          {currentChapter.title}
-                        </h2>
+                        {!/<h[12]\b/i.test(currentChapter.html) && (
+                          <h2 className="mb-6 text-center font-serif text-2xl font-bold">
+                            {currentChapter.title}
+                          </h2>
+                        )}
                         <div
                           className="ebook-prose font-serif"
                           style={{ fontSize: `${fontSize}px`, lineHeight }}

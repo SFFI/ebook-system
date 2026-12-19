@@ -37,7 +37,7 @@ export function CoverArt({
 
   return (
     <div
-      className={`relative flex flex-col justify-between overflow-hidden rounded-lg bg-gradient-to-br ${gradient} p-3 text-white shadow-sm ${className}`}
+      className={`relative flex flex-col justify-between overflow-hidden rounded-lg bg-gradient-to-br ${gradient} px-3 pb-3 pt-9 text-white shadow-sm ${className}`}
     >
       <div className="absolute inset-y-0 left-0 w-2 bg-black/20" />
       <div className="pl-2">
