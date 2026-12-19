@@ -36,14 +36,20 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   try {
-    const item = updateShelfStatus(auth.user, bookId, status, getDb());
-    return NextResponse.json({ item });
+    const result = updateShelfStatus(auth.user, bookId, status, getDb());
+    if (result.status === "forbidden") {
+      return NextResponse.json(
+        { error: "您暂无权限操作此书架条目" },
+        { status: 403 }
+      );
+    }
+    if (result.status === "not_found") {
+      return NextResponse.json({ error: "该书不在当前书架中" }, { status: 404 });
+    }
+    return NextResponse.json({ item: result.item });
   } catch (err) {
     const msg = err instanceof Error ? err.message : "更新书架状态失败";
-    return NextResponse.json(
-      { error: msg },
-      { status: msg.includes("不在") ? 404 : 400 }
-    );
+    return NextResponse.json({ error: msg }, { status: 400 });
   }
 }
 
@@ -57,8 +63,14 @@ export async function DELETE(request: Request, context: RouteContext) {
     return NextResponse.json({ error: "无效的书籍 ID" }, { status: 400 });
   }
 
-  const removed = removeFromShelf(auth.user, bookId, getDb());
-  if (!removed) {
+  const result = removeFromShelf(auth.user, bookId, getDb());
+  if (result === "forbidden") {
+    return NextResponse.json(
+      { error: "您暂无权限操作此书架条目" },
+      { status: 403 }
+    );
+  }
+  if (result === "not_found") {
     return NextResponse.json({ error: "该书不在当前书架中" }, { status: 404 });
   }
   return NextResponse.json({ ok: true });

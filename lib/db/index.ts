@@ -20,7 +20,12 @@ export function getDatabasePath(): string {
 }
 
 export function getDb(dbPath?: string): DatabaseSync {
-  const resolvedPath = dbPath ? path.resolve(dbPath) : getDatabasePath();
+  const resolvedPath =
+    dbPath === ":memory:"
+      ? ":memory:"
+      : dbPath
+        ? path.resolve(dbPath)
+        : getDatabasePath();
   if (!globalCache.__ebookDbMap) {
     globalCache.__ebookDbMap = new Map();
   }

@@ -44,7 +44,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   };
 
   try {
-    const note = updateReadingNote(
+    const result = updateReadingNote(
       auth.user,
       id,
       {
@@ -71,11 +71,17 @@ export async function PATCH(request: Request, context: RouteContext) {
       getDb()
     );
 
-    if (!note) {
+    if (result.status === "forbidden") {
+      return NextResponse.json(
+        { error: "您暂无权限编辑此笔记" },
+        { status: 403 }
+      );
+    }
+    if (result.status === "not_found") {
       return NextResponse.json({ error: "笔记不存在" }, { status: 404 });
     }
 
-    return NextResponse.json({ note });
+    return NextResponse.json({ note: result.note });
   } catch (err) {
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "更新笔记失败" },

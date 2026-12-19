@@ -34,7 +34,7 @@ import type {
 } from "@/lib/types";
 
 type ReaderTheme = "light" | "sepia" | "dark";
-type SaveStatus = "idle" | "saving" | "saved";
+type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 interface ReaderPrefs {
   fontSize: number;
@@ -425,9 +425,16 @@ export function EbookReaderClient({
   }, [flushPendingSave]);
 
   const jumpToChapter = useCallback(
-    (nextIndex: number) => {
+    (nextIndex: number, scrollRatio?: number) => {
       const clamped = Math.min(totalChapters - 1, Math.max(0, nextIndex));
-      if (clamped === currentChapterIndexRef.current) return;
+      if (clamped === currentChapterIndexRef.current) {
+        if (typeof scrollRatio === "number" && scrollContainerRef.current) {
+          const el = scrollContainerRef.current;
+          const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+          el.scrollTo({ top: Math.round(maxScroll * scrollRatio), behavior: "smooth" });
+        }
+        return;
+      }
       setCurrentChapterIndex(clamped);
       if (scrollContainerRef.current) {
         scrollContainerRef.current.scrollTop = 0;
@@ -439,7 +446,7 @@ export function EbookReaderClient({
         {
           chapterIndex: clamped,
           chapterId: ch?.id,
-          scrollRatio: 0,
+          scrollRatio: typeof scrollRatio === "number" ? scrollRatio : 0,
           lastChapterTitle: ch?.title,
         },
         300
@@ -754,7 +761,7 @@ export function EbookReaderClient({
     }
 
     if (typeof note.location.chapterIndex === "number") {
-      jumpToChapter(note.location.chapterIndex);
+      jumpToChapter(note.location.chapterIndex, note.location.scrollRatio);
       setNotesOpen(false);
     }
   }
@@ -926,8 +933,18 @@ export function EbookReaderClient({
           <div className={`ml-1 flex items-center gap-2 pl-2 text-xs ${themeCfg.muted}`}>
             <span className="font-semibold">已读 {progressPercent}%</span>
             <span className="hidden items-center gap-1 sm:inline-flex">
-              <Check className="h-3 w-3 text-emerald-500" />
-              <span>{saveStatus === "saving" ? "保存中..." : "已自动保存"}</span>
+              {saveStatus === "saving" ? (
+                <span>保存中...</span>
+              ) : saveStatus === "error" ? (
+                <span className="text-rose-500">保存失败</span>
+              ) : saveStatus === "saved" ? (
+                <>
+                  <Check className="h-3 w-3 text-emerald-500" />
+                  <span>已自动保存</span>
+                </>
+              ) : (
+                <span>进度已同步</span>
+              )}
             </span>
           </div>
         </div>

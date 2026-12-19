@@ -17,11 +17,15 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const bookIdParam = searchParams.get("bookId");
   const typeParam = searchParams.get("type");
+  const parsedBookId =
+    bookIdParam && /^\d+$/.test(bookIdParam) && Number(bookIdParam) > 0
+      ? Number(bookIdParam)
+      : undefined;
 
   const notes = listNotesForUser(
     auth.user,
     {
-      bookId: bookIdParam ? Number(bookIdParam) : undefined,
+      bookId: parsedBookId,
       type:
         typeParam && NOTE_TYPES.includes(typeParam as NoteType)
           ? (typeParam as NoteType)

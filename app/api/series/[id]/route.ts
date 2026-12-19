@@ -3,7 +3,11 @@ import { requireApiAdmin, requireApiUser } from "@/lib/auth";
 import { listBooksForUser } from "@/lib/books";
 import { getDb } from "@/lib/db";
 import { getSeriesById, updateSeries, deleteSeries } from "@/lib/series";
-import { saveCoverBuffer, sanitizeExt } from "@/lib/storage";
+import {
+  deleteCoverFile,
+  saveCoverBuffer,
+  validateRasterCoverFile,
+} from "@/lib/storage";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
@@ -49,6 +53,7 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   const contentType = request.headers.get("content-type") || "";
+  let uploadedCoverPath: string | undefined;
   try {
     if (contentType.includes("multipart/form-data")) {
       const formData = await request.formData();
@@ -58,11 +63,14 @@ export async function PATCH(request: Request, context: RouteContext) {
       const pubRaw = formData.get("publisher");
       const removeCover = formData.get("removeCover") === "true";
 
-      let coverPath: string | undefined;
       const cover = formData.get("cover");
       if (cover instanceof File && cover.size > 0) {
+        const check = validateRasterCoverFile(cover.name, cover.type);
+        if (!check.valid) {
+          return NextResponse.json({ error: check.error }, { status: 400 });
+        }
         const buffer = Buffer.from(await cover.arrayBuffer());
-        coverPath = saveCoverBuffer(buffer, sanitizeExt(cover.name, "png"));
+        uploadedCoverPath = saveCoverBuffer(buffer, check.ext);
       }
 
       const series = updateSeries(
@@ -72,7 +80,7 @@ export async function PATCH(request: Request, context: RouteContext) {
           slug: typeof slugRaw === "string" ? slugRaw : undefined,
           description: typeof descRaw === "string" ? descRaw : undefined,
           publisher: typeof pubRaw === "string" ? pubRaw : undefined,
-          coverPath,
+          coverPath: uploadedCoverPath,
           removeCover,
         },
         getDb()
@@ -111,6 +119,7 @@ export async function PATCH(request: Request, context: RouteContext) {
     );
     return NextResponse.json({ series });
   } catch (err) {
+    if (uploadedCoverPath) deleteCoverFile(uploadedCoverPath);
     const msg = err instanceof Error ? err.message : "更新丛书失败";
     return NextResponse.json(
       { error: msg },

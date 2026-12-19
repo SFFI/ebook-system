@@ -688,16 +688,17 @@ export function updateBookRecord(
   const nextFilePath = input.filePath ?? existing.file_path;
   const nextFileSize = input.fileSize ?? existing.file_size;
 
+  let oldCoverToDelete: string | null = null;
   let nextCoverPath = existing.cover_path;
   let nextCoverSource = existing.cover_source;
   if (input.removeCover) {
-    deleteCoverFile(existing.cover_path);
+    oldCoverToDelete = existing.cover_path;
     nextCoverPath = null;
     nextCoverSource = "GENERATED";
   }
   if (input.coverPath !== undefined) {
     if (existing.cover_path && existing.cover_path !== input.coverPath) {
-      deleteCoverFile(existing.cover_path);
+      oldCoverToDelete = existing.cover_path;
     }
     nextCoverPath = input.coverPath;
     nextCoverSource =
@@ -773,6 +774,9 @@ export function updateBookRecord(
 
   if (input.filePath && input.filePath !== existing.file_path) {
     deleteBookFile(existing.file_path);
+  }
+  if (oldCoverToDelete) {
+    deleteCoverFile(oldCoverToDelete);
   }
 
   const updated = conn

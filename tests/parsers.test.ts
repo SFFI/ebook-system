@@ -8,6 +8,7 @@ import {
   parsePdfBuffer,
   parseEbookBuffer,
 } from "../lib/parsers";
+import { validateRasterCoverFile } from "../lib/storage";
 
 // Minimal valid 1x1 PNG for EPUB cover tests
 const TINY_PNG = Buffer.from(
@@ -327,5 +328,53 @@ describe("Ebook format parsers", () => {
     const pdfRes = await parseEbookBuffer("PDF", pdfBuf, "pdf-title");
     expect(pdfRes.format).toBe("PDF");
     expect(pdfRes.totalPages).toBe(3);
+  });
+
+  it("strips Markdown XSS payloads via strict DOM allowlist sanitizer", async () => {
+    const xssPayload = [
+      "# 安全标题",
+      "",
+      '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>',
+      "",
+      "[编码协议链接](&#x6a;avascript:alert(1))",
+      "",
+      '<a href=javascript:alert(1)>裸链接</a>',
+      "",
+      '<object data="data:text/html,&lt;script&gt;alert(1)&lt;/script&gt;"></object>',
+      "",
+      '<img src="x" onerror="alert(1)" />',
+      "",
+      "<script>alert('xss')</script>",
+      "",
+      "[安全外链](https://example.com/docs)",
+    ].join("\n");
+
+    const parsed = await parseMarkdownBuffer(Buffer.from(xssPayload, "utf8"));
+    const html = parsed.chapters[0].html;
+
+    expect(html).toContain('id="md-heading-0"');
+    expect(html).toContain("安全标题");
+    expect(html).toContain("https://example.com/docs");
+    expect(html).not.toMatch(/<iframe\b/i);
+    expect(html).not.toMatch(/<object\b/i);
+    expect(html).not.toMatch(/<script\b/i);
+    expect(html).not.toMatch(/srcdoc/i);
+    expect(html).not.toMatch(/onerror/i);
+    expect(html).not.toMatch(/javascript:/i);
+  });
+
+  it("validates cover uploads to reject SVG and non-raster formats", () => {
+    expect(validateRasterCoverFile("cover.png", "image/png")).toEqual({
+      valid: true,
+      ext: "png",
+    });
+    expect(validateRasterCoverFile("cover.webp", "image/webp")).toEqual({
+      valid: true,
+      ext: "webp",
+    });
+    expect(validateRasterCoverFile("cover.svg", "image/svg+xml").valid).toBe(false);
+    expect(validateRasterCoverFile("cover.svg", "").valid).toBe(false);
+    expect(validateRasterCoverFile("cover.png", "image/svg+xml").valid).toBe(false);
+    expect(validateRasterCoverFile("cover.html", "text/html").valid).toBe(false);
   });
 });

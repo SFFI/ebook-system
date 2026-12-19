@@ -81,18 +81,28 @@ export function listSeriesForUser(
     }
   }
 
-  return rows.map((s) => ({
-    id: s.id,
-    title: s.title,
-    slug: s.slug,
-    description: s.description,
-    coverUrl: s.cover_path,
-    publisher: s.publisher,
-    bookCount: visibleCounts.get(s.id) ?? 0,
-    totalBookCount: totalCounts.get(s.id) ?? 0,
-    createdAt: s.created_at,
-    updatedAt: s.updated_at,
-  }));
+  return rows
+    .map((s) => {
+      const bookCount = visibleCounts.get(s.id) ?? 0;
+      const totalBookCount = totalCounts.get(s.id) ?? 0;
+      // Do not expose private/restricted-only series or hidden counts to non-admin users
+      if (user.role !== "ADMIN" && bookCount === 0) {
+        return null;
+      }
+      return {
+        id: s.id,
+        title: s.title,
+        slug: s.slug,
+        description: s.description,
+        coverUrl: s.cover_path,
+        publisher: s.publisher,
+        bookCount,
+        totalBookCount: user.role === "ADMIN" ? totalBookCount : bookCount,
+        createdAt: s.created_at,
+        updatedAt: s.updated_at,
+      };
+    })
+    .filter((item): item is SeriesSummary => item !== null);
 }
 
 export function getSeriesById(
@@ -210,34 +220,41 @@ export function updateSeries(
       ? input.publisher?.trim() || null
       : existing.publisher;
 
+  let coverToDelete: string | null = null;
   let nextCover = existing.cover_path;
   if (input.removeCover) {
-    deleteCoverFile(existing.cover_path);
+    coverToDelete = existing.cover_path;
     nextCover = null;
   }
   if (input.coverPath !== undefined) {
     if (existing.cover_path && existing.cover_path !== input.coverPath) {
-      deleteCoverFile(existing.cover_path);
+      coverToDelete = existing.cover_path;
     }
     nextCover = input.coverPath;
   }
 
   const updatedAt = nowIso();
-  conn
-    .prepare(
-      `UPDATE series
-       SET title = ?, slug = ?, description = ?, cover_path = ?, publisher = ?, updated_at = ?
-       WHERE id = ?`
-    )
-    .run(
-      nextTitle,
-      nextSlug,
-      nextDescription,
-      nextCover,
-      nextPublisher,
-      updatedAt,
-      seriesId
-    );
+  withTransaction(conn, () => {
+    conn
+      .prepare(
+        `UPDATE series
+         SET title = ?, slug = ?, description = ?, cover_path = ?, publisher = ?, updated_at = ?
+         WHERE id = ?`
+      )
+      .run(
+        nextTitle,
+        nextSlug,
+        nextDescription,
+        nextCover,
+        nextPublisher,
+        updatedAt,
+        seriesId
+      );
+  });
+
+  if (coverToDelete) {
+    deleteCoverFile(coverToDelete);
+  }
 
   const totalRow = conn
     .prepare("SELECT COUNT(*) AS cnt FROM books WHERE series_id = ?")

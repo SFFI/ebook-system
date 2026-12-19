@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { requireApiAdmin, requireApiUser } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { createSeries, listSeriesForUser } from "@/lib/series";
-import { saveCoverBuffer, sanitizeExt } from "@/lib/storage";
+import { deleteCoverFile, saveCoverBuffer, validateRasterCoverFile } from "@/lib/storage";
 
 export async function GET(request: Request) {
   const auth = await requireApiUser(request);
@@ -36,9 +36,12 @@ export async function POST(request: Request) {
 
       const cover = formData.get("cover");
       if (cover instanceof File && cover.size > 0) {
+        const check = validateRasterCoverFile(cover.name, cover.type);
+        if (!check.valid) {
+          return NextResponse.json({ error: check.error }, { status: 400 });
+        }
         const buffer = Buffer.from(await cover.arrayBuffer());
-        const ext = sanitizeExt(cover.name, "png");
-        coverPath = saveCoverBuffer(buffer, ext);
+        coverPath = saveCoverBuffer(buffer, check.ext);
       }
     } else {
       const body = (await request.json()) as {
@@ -59,6 +62,7 @@ export async function POST(request: Request) {
     );
     return NextResponse.json({ series }, { status: 201 });
   } catch (err) {
+    if (coverPath) deleteCoverFile(coverPath);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "创建丛书失败" },
       { status: 400 }

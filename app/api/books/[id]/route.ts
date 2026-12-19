@@ -10,12 +10,15 @@ import {
   type UpdateBookInput,
 } from "@/lib/books";
 import { getDb } from "@/lib/db";
+import { parseEbookBuffer } from "@/lib/parsers";
 import {
+  deleteBookFile,
+  deleteCoverFile,
   inferFormatFromFilename,
   inferFormatFromMime,
   saveBookBuffer,
   saveCoverBuffer,
-  sanitizeExt,
+  validateRasterCoverFile,
 } from "@/lib/storage";
 import {
   BOOK_FORMATS,
@@ -74,6 +77,9 @@ export async function PATCH(request: Request, context: RouteContext) {
   }
 
   const contentType = request.headers.get("content-type") || "";
+  let createdBookPath: string | null = null;
+  let createdCoverPath: string | null = null;
+
   try {
     let patch: UpdateBookInput = {};
 
@@ -133,8 +139,13 @@ export async function PATCH(request: Request, context: RouteContext) {
 
       const cover = formData.get("cover");
       if (cover instanceof File && cover.size > 0) {
+        const check = validateRasterCoverFile(cover.name, cover.type);
+        if (!check.valid) {
+          return NextResponse.json({ error: check.error }, { status: 400 });
+        }
         const buf = Buffer.from(await cover.arrayBuffer());
-        patch.coverPath = saveCoverBuffer(buf, sanitizeExt(cover.name, "png"));
+        createdCoverPath = saveCoverBuffer(buf, check.ext);
+        patch.coverPath = createdCoverPath;
         patch.coverSource = "UPLOAD";
       }
 
@@ -146,16 +157,29 @@ export async function PATCH(request: Request, context: RouteContext) {
           inferFormatFromFilename(file.name) ??
           inferFormatFromMime(file.type);
         if (!format) {
+          if (createdCoverPath) deleteCoverFile(createdCoverPath);
           return NextResponse.json(
             { error: "不支持的电子书格式" },
             { status: 400 }
           );
         }
         const buf = Buffer.from(await file.arrayBuffer());
+        try {
+          await parseEbookBuffer(format, buf);
+        } catch (err) {
+          if (createdCoverPath) deleteCoverFile(createdCoverPath);
+          return NextResponse.json(
+            {
+              error: `解析电子书文件失败：${err instanceof Error ? err.message : "文件损坏或格式不符"}`,
+            },
+            { status: 400 }
+          );
+        }
         const ext =
           path.extname(file.name).replace(".", "").toLowerCase() ||
           format.toLowerCase();
         const saved = saveBookBuffer(buf, ext);
+        createdBookPath = saved.relativePath;
         patch.format = format;
         patch.filePath = saved.relativePath;
         patch.fileSize = saved.fileSize;
@@ -203,6 +227,8 @@ export async function PATCH(request: Request, context: RouteContext) {
       allowedUserIds: detail.status === "ok" ? detail.allowedUserIds : [],
     });
   } catch (err) {
+    if (createdBookPath) deleteBookFile(createdBookPath);
+    if (createdCoverPath) deleteCoverFile(createdCoverPath);
     const msg = err instanceof Error ? err.message : "更新书籍失败";
     return NextResponse.json(
       { error: msg },

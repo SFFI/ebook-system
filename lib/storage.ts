@@ -75,10 +75,42 @@ export function deleteBookFile(storedPath: string | null | undefined): void {
   }
 }
 
+const ALLOWED_COVER_EXTS = new Set(["png", "jpg", "jpeg", "webp", "gif"]);
+const ALLOWED_COVER_MIMES = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/webp",
+  "image/gif",
+]);
+
+export function validateRasterCoverFile(
+  filename: string,
+  mimeType?: string
+): { valid: true; ext: string } | { valid: false; error: string } {
+  const ext = path.extname(filename).toLowerCase().replace(/[^a-z0-9]/g, "");
+  const mime = (mimeType || "").toLowerCase().trim();
+
+  if (!ALLOWED_COVER_EXTS.has(ext)) {
+    return {
+      valid: false,
+      error: "封面仅支持 PNG、JPG、WebP、GIF 光栅图片格式",
+    };
+  }
+  if (mime && !ALLOWED_COVER_MIMES.has(mime)) {
+    return {
+      valid: false,
+      error: "封面文件类型无效，仅支持 PNG、JPG、WebP、GIF",
+    };
+  }
+  return { valid: true, ext };
+}
+
 export function saveCoverBuffer(buffer: Buffer, ext: string): string {
   const dir = getCoversDir();
   fs.mkdirSync(dir, { recursive: true });
-  const safeExt = ext.toLowerCase().replace(/[^a-z0-9]/g, "") || "png";
+  const rawExt = ext.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const safeExt = ALLOWED_COVER_EXTS.has(rawExt) ? rawExt : "png";
   const filename = `cover-${Date.now()}-${crypto.randomBytes(6).toString("hex")}.${safeExt}`;
   const fullPath = path.join(dir, filename);
   fs.writeFileSync(fullPath, buffer);

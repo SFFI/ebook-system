@@ -994,13 +994,14 @@ export function UsersManagerClient({
                   <select
                     id="user-status"
                     value={form.status}
+                    disabled={editingUser?.id === currentUserId}
                     onChange={(e) =>
                       setForm((prev) => ({
                         ...prev,
                         status: e.target.value as UserStatus,
                       }))
                     }
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none disabled:cursor-not-allowed disabled:bg-slate-100 disabled:text-slate-500"
                   >
                     <option value="ACTIVE">正常（ACTIVE）</option>
                     <option value="DISABLED">已禁用（DISABLED）</option>

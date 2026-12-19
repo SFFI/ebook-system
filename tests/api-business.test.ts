@@ -232,7 +232,8 @@ describe("T4 Business Services & Permission Isolation Integration", () => {
     expect(r1Shelf.find((b) => b.id === bookRestricted.id)?.shelfStatus).toBe("READING");
 
     // Mark finished
-    updateShelfStatus(reader1, bookRestricted.id, "FINISHED", db);
+    const finishedRes = updateShelfStatus(reader1, bookRestricted.id, "FINISHED", db);
+    expect(finishedRes.status).toBe("ok");
     expect(listShelfForUser(reader1, "FINISHED", db)).toHaveLength(1);
 
     // Notes CRUD + cross-user ownership check
@@ -248,28 +249,65 @@ describe("T4 Business Services & Permission Isolation Integration", () => {
       db
     );
     expect(noteRes.status).toBe("ok");
-    if (noteRes.status === "ok") {
-      expect(updateReadingNote(reader2, noteRes.note.id, { content: "越权修改" }, db)).toBeNull();
-      expect(deleteReadingNote(reader2, noteRes.note.id, db)).toBe(false);
-      expect(updateReadingNote(reader1, noteRes.note.id, { content: "已复核" }, db)?.content).toBe("已复核");
-      expect(listNotesForUser(reader1, { bookId: bookRestricted.id }, db)).toHaveLength(1);
-    }
 
     // Test bidirectional batch access control: grant reader2 access, then verify access, then revoke
     setUserBookAccessBatch(reader2.id, [bookRestricted.id], [], db);
     expect(listBooksForUser(reader2, {}, db).books.map((b) => b.id)).toContain(bookRestricted.id);
 
-    // Revoke access -> disappears from reader2's list AND shelf
-    upsertShelfItem(reader2, bookRestricted.id, "READING", db);
+    const r2NoteBeforeRevoke = createReadingNote(
+      reader2,
+      {
+        bookId: bookRestricted.id,
+        type: "NOTE",
+        content: "读者二在撤销前写的笔记",
+        color: "BLUE",
+      },
+      db
+    );
+    expect(r2NoteBeforeRevoke.status).toBe("ok");
+
+    // Revoke access -> disappears from reader2's list, shelf, AND notes; mutations blocked with forbidden
+    expect(upsertShelfItem(reader2, bookRestricted.id, "READING", db).status).toBe("ok");
     expect(listShelfForUser(reader2, undefined, db)).toHaveLength(1);
+    expect(listNotesForUser(reader2, { bookId: bookRestricted.id }, db)).toHaveLength(1);
 
     setBookVisibilityAndAccess(bookRestricted.id, "RESTRICTED", [reader1.id], db);
     expect(listBooksForUser(reader2, {}, db).books.map((b) => b.id)).not.toContain(bookRestricted.id);
     expect(listShelfForUser(reader2, undefined, db)).toHaveLength(0);
+    expect(listNotesForUser(reader2, { bookId: bookRestricted.id }, db)).toHaveLength(0);
+    expect(updateShelfStatus(reader2, bookRestricted.id, "FINISHED", db).status).toBe("forbidden");
+    expect(removeFromShelf(reader2, bookRestricted.id, db)).toBe("forbidden");
+    if (r2NoteBeforeRevoke.status === "ok") {
+      expect(
+        updateReadingNote(reader2, r2NoteBeforeRevoke.note.id, { content: "撤销后越权修改" }, db).status
+      ).toBe("forbidden");
+    }
+
+    // Series hides hidden totalBookCount from non-admin users
+    const r1SeriesAfter = listSeriesForUser(reader1, db).find((s) => s.id === series.id)!;
+    const r2SeriesAfter = listSeriesForUser(reader2, db).find((s) => s.id === series.id)!;
+    expect(r1SeriesAfter.bookCount).toBe(2);
+    expect(r1SeriesAfter.totalBookCount).toBe(2);
+    expect(r2SeriesAfter.bookCount).toBe(1);
+    expect(r2SeriesAfter.totalBookCount).toBe(1);
+
+    if (noteRes.status === "ok") {
+      expect(
+        updateReadingNote(reader2, noteRes.note.id, { content: "越权修改" }, db).status
+      ).toBe("not_found");
+      expect(deleteReadingNote(reader2, noteRes.note.id, db)).toBe(false);
+      const updatedR1 = updateReadingNote(reader1, noteRes.note.id, { content: "已复核" }, db);
+      expect(updatedR1.status).toBe("ok");
+      if (updatedR1.status === "ok") {
+        expect(updatedR1.note.content).toBe("已复核");
+      }
+      expect(listNotesForUser(reader1, { bookId: bookRestricted.id }, db)).toHaveLength(1);
+    }
+
     expect(listProgressForUser(reader1, db).length).toBeGreaterThanOrEqual(1);
 
     // Cleanup book files created in this test
-    removeFromShelf(reader1, bookRestricted.id, db);
+    expect(removeFromShelf(reader1, bookRestricted.id, db)).toBe("removed");
     deleteBookRecord(bookPublic.id, db);
     deleteBookRecord(bookRestricted.id, db);
     deleteBookRecord(bookPrivate.id, db);

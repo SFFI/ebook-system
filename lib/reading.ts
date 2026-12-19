@@ -120,18 +120,25 @@ export function updateShelfStatus(
   bookId: number,
   status: ShelfStatus,
   db?: DatabaseSync
-): ShelfItemRecord {
+):
+  | { status: "not_found" }
+  | { status: "forbidden" }
+  | { status: "ok"; item: ShelfItemRecord } {
   const conn = db ?? getDb();
   if (!SHELF_STATUSES.includes(status)) {
     throw new Error("无效的书架状态");
   }
+
+  const access = canUserAccessBookById(user, bookId, conn);
+  if (!access.exists) return { status: "not_found" };
+  if (!access.allowed) return { status: "forbidden" };
 
   const existing = conn
     .prepare("SELECT * FROM shelf_items WHERE user_id = ? AND book_id = ?")
     .get(user.id, bookId) as unknown as ShelfItemRecord | undefined;
 
   if (!existing) {
-    throw new Error("该书不在当前书架中");
+    return { status: "not_found" };
   }
 
   const updatedAt = nowIso();
@@ -139,19 +146,26 @@ export function updateShelfStatus(
     .prepare("UPDATE shelf_items SET status = ?, updated_at = ? WHERE user_id = ? AND book_id = ?")
     .run(status, updatedAt, user.id, bookId);
 
-  return { ...existing, status, updated_at: updatedAt };
+  return {
+    status: "ok",
+    item: { ...existing, status, updated_at: updatedAt },
+  };
 }
 
 export function removeFromShelf(
   user: Pick<UserRecord, "id" | "role" | "status">,
   bookId: number,
   db?: DatabaseSync
-): boolean {
+): "removed" | "forbidden" | "not_found" {
   const conn = db ?? getDb();
+  const access = canUserAccessBookById(user, bookId, conn);
+  if (!access.exists) return "not_found";
+  if (!access.allowed) return "forbidden";
+
   const res = conn
     .prepare("DELETE FROM shelf_items WHERE user_id = ? AND book_id = ?")
     .run(user.id, bookId);
-  return Number(res.changes) > 0;
+  return Number(res.changes) > 0 ? "removed" : "not_found";
 }
 
 export function listProgressForUser(
@@ -276,9 +290,18 @@ export function listNotesForUser(
   db?: DatabaseSync
 ): ReadingNoteItem[] {
   const conn = db ?? getDb();
-  const conditions = ["n.user_id = ?"];
-  const params: unknown[] = [user.id];
+  const accessibleIds = getAccessibleBookIdsForUser(user, conn);
+  if (accessibleIds !== null && accessibleIds.length === 0) {
+    return [];
+  }
 
+  const conditions = ["n.user_id = ?"];
+  const params: import("node:sqlite").SQLInputValue[] = [user.id];
+
+  if (accessibleIds !== null) {
+    conditions.push(`n.book_id IN (${accessibleIds.map(() => "?").join(", ")})`);
+    params.push(...accessibleIds);
+  }
   if (filters?.bookId) {
     conditions.push("n.book_id = ?");
     params.push(filters.bookId);
@@ -299,7 +322,7 @@ export function listNotesForUser(
       WHERE ${conditions.join(" AND ")}
       ORDER BY n.updated_at DESC, n.id DESC`
     )
-    .all(...(params as import("node:sqlite").SQLInputValue[])) as unknown as Array<
+    .all(...params) as unknown as Array<
     ReadingNoteRecord & { book_title: string; book_author: string }
   >;
 
@@ -402,7 +425,10 @@ export function updateReadingNote(
     location?: ReadingLocation;
   },
   db?: DatabaseSync
-): ReadingNoteItem | null {
+):
+  | { status: "not_found" }
+  | { status: "forbidden" }
+  | { status: "ok"; note: ReadingNoteItem } {
   const conn = db ?? getDb();
   const existing = conn
     .prepare(
@@ -415,7 +441,10 @@ export function updateReadingNote(
     | (ReadingNoteRecord & { book_title: string; book_author: string })
     | undefined;
 
-  if (!existing) return null;
+  if (!existing) return { status: "not_found" };
+
+  const access = canUserAccessBookById(user, existing.book_id, conn);
+  if (!access.allowed) return { status: "forbidden" };
 
   const nextType = input.type && NOTE_TYPES.includes(input.type) ? input.type : existing.type;
   const nextContent =
@@ -458,17 +487,20 @@ export function updateReadingNote(
     );
 
   return {
-    id: existing.id,
-    bookId: existing.book_id,
-    bookTitle: existing.book_title,
-    bookAuthor: existing.book_author,
-    type: nextType,
-    location: nextLocation,
-    selectedText: nextSelectedText,
-    content: nextContent,
-    color: nextColor,
-    createdAt: existing.created_at,
-    updatedAt,
+    status: "ok",
+    note: {
+      id: existing.id,
+      bookId: existing.book_id,
+      bookTitle: existing.book_title,
+      bookAuthor: existing.book_author,
+      type: nextType,
+      location: nextLocation,
+      selectedText: nextSelectedText,
+      content: nextContent,
+      color: nextColor,
+      createdAt: existing.created_at,
+      updatedAt,
+    },
   };
 }
 

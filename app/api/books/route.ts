@@ -10,11 +10,13 @@ import {
 import { getDb } from "@/lib/db";
 import { parseEbookBuffer } from "@/lib/parsers";
 import {
+  deleteBookFile,
+  deleteCoverFile,
   inferFormatFromFilename,
   inferFormatFromMime,
   saveBookBuffer,
   saveCoverBuffer,
-  sanitizeExt,
+  validateRasterCoverFile,
 } from "@/lib/storage";
 import {
   BOOK_FORMATS,
@@ -55,6 +57,18 @@ function parseUserIdsField(raw: FormDataEntryValue | null): number[] {
   return [];
 }
 
+function parsePositiveIntParam(raw: string | null): number | undefined {
+  if (!raw || !/^\d+$/.test(raw)) return undefined;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : undefined;
+}
+
+function parseFiniteNumberParam(raw: string | null): number | undefined {
+  if (raw === null || raw.trim() === "") return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
 export async function GET(request: Request) {
   const auth = await requireApiUser(request);
   if ("errorResponse" in auth) return auth.errorResponse;
@@ -73,9 +87,9 @@ export async function GET(request: Request) {
   const filters: BookListFilters = {
     q: searchParams.get("q") || undefined,
     tag: searchParams.get("tag") || undefined,
-    categoryId: categoryIdParam ? Number(categoryIdParam) : undefined,
-    seriesId: seriesIdParam ? Number(seriesIdParam) : undefined,
-    minRating: minRatingParam !== null && minRatingParam !== "" ? Number(minRatingParam) : undefined,
+    categoryId: parsePositiveIntParam(categoryIdParam),
+    seriesId: parsePositiveIntParam(seriesIdParam),
+    minRating: parseFiniteNumberParam(minRatingParam),
     format:
       formatParam && BOOK_FORMATS.includes(formatParam as BookFormat)
         ? (formatParam as BookFormat)
@@ -92,8 +106,8 @@ export async function GET(request: Request) {
       sortParam && ["recent", "rating", "publishDate", "title", "seriesOrder"].includes(sortParam)
         ? (sortParam as BookListFilters["sort"])
         : "recent",
-    page: pageParam ? Number(pageParam) : undefined,
-    pageSize: pageSizeParam ? Number(pageSizeParam) : undefined,
+    page: parsePositiveIntParam(pageParam),
+    pageSize: parsePositiveIntParam(pageSizeParam),
   };
 
   const result = listBooksForUser(auth.user, filters, getDb());
@@ -142,11 +156,20 @@ export async function POST(request: Request) {
     );
   }
 
+  // Cover: validate raster format BEFORE writing files to disk
+  const coverEntry = formData.get("cover");
+  let uploadedCoverBuffer: Buffer | null = null;
+  let uploadedCoverExt = "png";
+  if (coverEntry instanceof File && coverEntry.size > 0) {
+    const check = validateRasterCoverFile(coverEntry.name, coverEntry.type);
+    if (!check.valid) {
+      return NextResponse.json({ error: check.error }, { status: 400 });
+    }
+    uploadedCoverBuffer = Buffer.from(await coverEntry.arrayBuffer());
+    uploadedCoverExt = check.ext;
+  }
+
   const fileBuffer = Buffer.from(await fileEntry.arrayBuffer());
-  const fileExt =
-    path.extname(fileEntry.name).replace(".", "").toLowerCase() ||
-    inferredFormat.toLowerCase();
-  const savedFile = saveBookBuffer(fileBuffer, fileExt);
 
   let parsedMeta: {
     title?: string;
@@ -174,16 +197,22 @@ export async function POST(request: Request) {
     );
   }
 
-  // Cover: prefer explicit upload, else EPUB auto-extracted cover
+  const fileExt =
+    path.extname(fileEntry.name).replace(".", "").toLowerCase() ||
+    inferredFormat.toLowerCase();
+  const savedFile = saveBookBuffer(fileBuffer, fileExt);
+
   let coverPath: string | null = null;
   let coverSource: "UPLOAD" | "EPUB" | "GENERATED" = "GENERATED";
-  const coverEntry = formData.get("cover");
-  if (coverEntry instanceof File && coverEntry.size > 0) {
-    const coverBuf = Buffer.from(await coverEntry.arrayBuffer());
-    coverPath = saveCoverBuffer(coverBuf, sanitizeExt(coverEntry.name, "png"));
+  if (uploadedCoverBuffer) {
+    coverPath = saveCoverBuffer(uploadedCoverBuffer, uploadedCoverExt);
     coverSource = "UPLOAD";
   } else if (parsedMeta.coverBuffer && parsedMeta.coverBuffer.length > 0) {
-    coverPath = saveCoverBuffer(parsedMeta.coverBuffer, parsedMeta.coverExt || "png");
+    const rawCoverExt = parsedMeta.coverExt || "png";
+    coverPath = saveCoverBuffer(
+      parsedMeta.coverBuffer,
+      validateRasterCoverFile(`cover.${rawCoverExt}`).valid ? rawCoverExt : "png"
+    );
     coverSource = "EPUB";
   }
 
@@ -242,6 +271,8 @@ export async function POST(request: Request) {
 
     return NextResponse.json({ book }, { status: 201 });
   } catch (err) {
+    deleteBookFile(savedFile.relativePath);
+    if (coverPath) deleteCoverFile(coverPath);
     return NextResponse.json(
       { error: err instanceof Error ? err.message : "创建书籍失败" },
       { status: 400 }
