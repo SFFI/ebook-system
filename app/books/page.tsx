@@ -1,0 +1,81 @@
+import React from "react";
+import { Navbar } from "@/components/Navbar";
+import { BooksCatalogClient } from "@/components/client/BooksCatalogClient";
+import { toPublicUser } from "@/lib/auth";
+import { listBooksForUser } from "@/lib/books";
+import { listCategoriesForUser } from "@/lib/categories";
+import { listSeriesForUser } from "@/lib/series";
+import { requirePageUser } from "@/lib/session";
+import type { BookFormat } from "@/lib/types";
+import { BOOK_FORMATS } from "@/lib/types";
+
+interface BooksPageProps {
+  searchParams: Promise<{
+    q?: string;
+    categoryId?: string;
+    seriesId?: string;
+    tag?: string;
+    format?: string;
+    minRating?: string;
+  }>;
+}
+
+export default async function BooksPage({ searchParams }: BooksPageProps) {
+  const params = await searchParams;
+  const user = await requirePageUser("/books");
+  const publicUser = toPublicUser(user);
+
+  const initialQuery = params.q?.trim() || "";
+  const initialCategoryId =
+    params.categoryId && /^\d+$/.test(params.categoryId)
+      ? Number(params.categoryId)
+      : null;
+  const initialSeriesId =
+    params.seriesId && /^\d+$/.test(params.seriesId)
+      ? Number(params.seriesId)
+      : null;
+  const initialTag = params.tag?.trim() || "";
+  const initialFormat: BookFormat | null =
+    params.format && BOOK_FORMATS.includes(params.format as BookFormat)
+      ? (params.format as BookFormat)
+      : null;
+  const initialMinRating =
+    params.minRating && Number.isFinite(Number(params.minRating))
+      ? Number(params.minRating)
+      : null;
+
+  const initialResult = listBooksForUser(user, {
+    q: initialQuery || undefined,
+    categoryId: initialCategoryId ?? undefined,
+    seriesId: initialSeriesId ?? undefined,
+    tag: initialTag || undefined,
+    format: initialFormat ?? undefined,
+    minRating: initialMinRating ?? undefined,
+    sort: "recent",
+  });
+
+  const { tree: categoryTree } = listCategoriesForUser(user);
+  const seriesList = listSeriesForUser(user);
+
+  return (
+    <div className="min-h-screen bg-slate-50">
+      <Navbar user={publicUser} />
+      <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
+        <BooksCatalogClient
+          initialBooks={initialResult.books}
+          initialAllTags={initialResult.allTags}
+          categoryTree={categoryTree}
+          seriesList={seriesList}
+          initialFilters={{
+            q: initialQuery,
+            categoryId: initialCategoryId,
+            seriesId: initialSeriesId,
+            tag: initialTag,
+            format: initialFormat,
+            minRating: initialMinRating,
+          }}
+        />
+      </main>
+    </div>
+  );
+}
