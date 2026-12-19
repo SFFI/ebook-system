@@ -163,7 +163,12 @@ function sanitizeElementTree(node: Node): void {
 }
 
 function sanitizeRenderedMarkdownHtml(html: string): string {
-  const wrapped = `<div id="md-root">${html}</div>`;
+  // Normalize HTML void tags emitted by `marked` so xmldom text/xml parses them cleanly
+  const xmlCompatible = html.replace(
+    /<(br|hr|img)(\s[^>]*?)?\s*\/?>/gi,
+    (_match, tag: string, attrs = "") => `<${tag}${attrs} />`
+  );
+  const wrapped = `<div id="md-root">${xmlCompatible}</div>`;
   let doc: Document;
   try {
     const parser = new DOMParser({

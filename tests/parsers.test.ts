@@ -344,6 +344,14 @@ describe("Ebook format parsers", () => {
       "",
       '<img src="x" onerror="alert(1)" />',
       "",
+      "![危险图片](javascript:alert(2))",
+      "",
+      "---",
+      "",
+      "正常第一行<br>正常第二行",
+      "",
+      "![安全配图](https://example.com/safe.png)",
+      "",
       "<script>alert('xss')</script>",
       "",
       "[安全外链](https://example.com/docs)",
@@ -354,6 +362,9 @@ describe("Ebook format parsers", () => {
 
     expect(html).toContain('id="md-heading-0"');
     expect(html).toContain("安全标题");
+    expect(html).toContain("<hr>");
+    expect(html).toContain("<br>");
+    expect(html).toContain("https://example.com/safe.png");
     expect(html).toContain("https://example.com/docs");
     expect(html).not.toMatch(/<iframe\b/i);
     expect(html).not.toMatch(/<object\b/i);

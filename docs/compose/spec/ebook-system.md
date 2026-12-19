@@ -1,6 +1,6 @@
 ---
 feature: ebook-system
-status: in-progress
+status: delivered
 updated: 2026-12-19
 source: feat/ebook-system
 ---
@@ -8,7 +8,19 @@ source: feat/ebook-system
 # 电子书阅读与管理系统（Ebook Reading & Management System）
 
 ## Report
-[Not finalized yet]
+
+**What was built** — 面向团队与读者的全栈电子书阅读与管理系统（Next.js 15 App Router + TypeScript + Tailwind CSS + Node 24 原生 `node:sqlite`），分为管理端（`/admin/**`）与阅读客户端（`/`）：
+- **管理端**：提供运营数据仪表盘（`/admin`）、完整书籍管理与文件/封面上传（支持 EPUB 自动提取元数据与封面，光栅封面白名单校验，全字段元数据含作者/评分/出版社/出版日期/ISBN/格式/阅读状态/标签/分类/丛书卷序/三态可见性）、按书授权与按用户批量分配书籍权限双向入口、多级防环分类树目录（`/admin/categories`）、丛书管理与卷册编排（`/admin/series`），以及账号生命周期与角色权限管理（`/admin/users`）。
+- **客户端与在线阅读器**：提供首页继续阅读/上新/高分推荐/丛书专区（`/`）、多维检索与筛选书库（`/books`）、书籍详情与丛书卷序跳转（`/books/[id]`、`/series`）、个人书架状态管理（`/shelf`）、个人书签与划线笔记中心（`/notes`），以及支持 **EPUB / TXT / Markdown / PDF** 四格式的沉浸式在线阅读器（`/read/[id]`），内置目录跳转、字号/行距/三套主题切换、自动进度续读与书签笔记。
+- **安全与隔离**：`scryptSync` 密码哈希 + SQLite 会话 Cookie；`PUBLIC`/`RESTRICTED`/`PRIVATE` 三态可见性在列表、详情、正文、HTTP Range 文件流、书架、进度和笔记全链路强校验（含权限撤销后即时拦截）；EPUB 与 Markdown 均采用严格 DOM 白名单清洗阻断 XSS；附 8 本真实可读多格式演示书库与 3 个演示账号。
+
+**Verification** —
+- `npm.cmd run typecheck`: **PASS**（0 TypeScript errors）
+- `npm.cmd run test`: **PASS**（4 test files，23/23 passed：数据库 schema 与外键约束、scrypt 认证与三态权限矩阵、EPUB/TXT/MD/PDF 解析与 XSS/光栅封面白名单、分类防环与撤销后防越权集成测试）
+- `npm.cmd run build`: **PASS**（Next.js 15.5.31 生产构建 0 警告，全部 37 条路由通过）
+- `npm.cmd run test:e2e`: **PASS**（5/5 Playwright 真实 Chromium E2E 套件通过，覆盖管理端全流程、跨用户权限隔离、书库/丛书/书架/笔记，以及四格式在线阅读器含 PDF Canvas 渲染与进度持久化）
+- `npm.cmd run db:seed -- --reset`: **PASS**（3 用户、8 分类、2 丛书、8 本四格式演示书、4 书架、2 进度、3 笔记）
+- **Independent Review**: 独立评审子代理首轮检出 3 项 Critical（Markdown XSS、`.svg` 封面上传 XSS、撤销后笔记/书架权限校验缺失），修复并补齐回归测试后复审结论 **PASS**。
 
 ## [S1] Problem
 需要一套开箱即用、兼顾管理端与读者客户端的电子书阅读与管理系统，解决以下核心诉求：
@@ -105,13 +117,14 @@ source: feat/ebook-system
 - 移动端原生 App（通过响应式 Web 布局兼容小屏阅读）。
 
 ## Tasks
-- [ ] T1: 初始化 Next.js + TypeScript + Tailwind + SQLite（`node:sqlite`）+ Vitest + Playwright 工程底座及 PDF worker 资源准备 — acceptance: 依赖安装完成，`npm run typecheck` 通过，数据库初始化脚本可建表并通过单测验证 (covers: S2.1, S2.3)
-- [ ] T2: 实现用户认证、会话管理与三态书籍可见性权限服务及鉴权 API — acceptance: 登录/登出/当前用户/管理员用户 CRUD 接口可用，单测验证 `PUBLIC`/`RESTRICTED`/`PRIVATE` 权限边界与 `USER` 越权拦截 (depends: T1) (covers: S2.2)
-- [ ] T3: 实现电子书格式解析器（EPUB 元数据/封面/章节与目录、TXT 智能分章、Markdown、PDF）及种子演示脚本 — acceptance: 上传与种子脚本可生成 8 本含真实内容的 EPUB/TXT/PDF/MD 书籍，单测验证四类解析器输出正确元数据、目录与内容 (depends: T1) (covers: S2.4, S2.6)
-- [ ] T4: 实现分类目录（树形防环）、丛书管理、书籍管理（含文件/封面上传与双向授权）及客户端数据（书架/进度/笔记）全套 REST API — acceptance: 全部 `/api/**` 接口与服务端权限隔离通过集成测试，未授权用户无法读取、下载或操作受限书籍 (depends: T2, T3) (covers: S2.2, S2.3, S2.4, S2.5)
-- [ ] T5: 构建管理端完整界面（仪表盘、书籍与按书授权、多级分类树、丛书卷册编排、用户与按用户批量分配权限） — acceptance: 管理员可登录后台完成全部书籍元数据编辑、上传、分类/丛书维护与书/用户双向可见性授权操作 (depends: T4) (covers: S2.5)
-- [ ] T6: 构建客户端阅读门户与沉浸式多格式在线阅读器（首页、书库检索筛选、书籍详情、丛书专区、书架管理、笔记中心、EPUB/TXT/MD/PDF 阅读器） — acceptance: 读者登录后仅可见获授权书目，可检索浏览、加入与管理书架、在四类格式阅读器中切换主题字号/目录并持久化阅读进度与书签笔记 (depends: T4) (covers: S2.4, S2.5)
-- [ ] T7: 执行全量验证（单元测试、类型检查、生产构建、Playwright 端到端自动化验证含权限隔离与四格式阅读器）并完成独立评审与缺陷修复 — acceptance: 所有测试、构建与 Playwright E2E 全流程通过，无阻塞缺陷 (depends: T5, T6) (covers: S2.1–S2.6)
+- [x] T1: 初始化 Next.js + TypeScript + Tailwind + SQLite（`node:sqlite`）+ Vitest + Playwright 工程底座及 PDF worker 资源准备 — acceptance: 依赖安装完成，`npm run typecheck` 通过，数据库初始化脚本可建表并通过单测验证 (covers: S2.1, S2.3)
+- [x] T2: 实现用户认证、会话管理与三态书籍可见性权限服务及鉴权 API — acceptance: 登录/登出/当前用户/管理员用户 CRUD 接口可用，单测验证 `PUBLIC`/`RESTRICTED`/`PRIVATE` 权限边界与 `USER` 越权拦截 (depends: T1) (covers: S2.2)
+- [x] T3: 实现电子书格式解析器（EPUB 元数据/封面/章节与目录、TXT 智能分章、Markdown、PDF）及种子演示脚本 — acceptance: 上传与种子脚本可生成 8 本含真实内容的 EPUB/TXT/PDF/MD 书籍，单测验证四类解析器输出正确元数据、目录与内容 (depends: T1) (covers: S2.4, S2.6)
+- [x] T4: 实现分类目录（树形防环）、丛书管理、书籍管理（含文件/封面上传与双向授权）及客户端数据（书架/进度/笔记）全套 REST API — acceptance: 全部 `/api/**` 接口与服务端权限隔离通过集成测试，未授权用户无法读取、下载或操作受限书籍 (depends: T2, T3) (covers: S2.2, S2.3, S2.4, S2.5)
+- [x] T5: 构建管理端完整界面（仪表盘、书籍与按书授权、多级分类树、丛书卷册编排、用户与按用户批量分配权限） — acceptance: 管理员可登录后台完成全部书籍元数据编辑、上传、分类/丛书维护与书/用户双向可见性授权操作 (depends: T4) (covers: S2.5)
+- [x] T6: 构建客户端阅读门户与沉浸式多格式在线阅读器（首页、书库检索筛选、书籍详情、丛书专区、书架管理、笔记中心、EPUB/TXT/MD/PDF 阅读器） — acceptance: 读者登录后仅可见获授权书目，可检索浏览、加入与管理书架、在四类格式阅读器中切换主题字号/目录并持久化阅读进度与书签笔记 (depends: T4) (covers: S2.4, S2.5)
+- [x] T7: 执行全量验证（单元测试、类型检查、生产构建、Playwright 端到端自动化验证含权限隔离与四格式阅读器）并完成独立评审与缺陷修复 — acceptance: 所有测试、构建与 Playwright E2E 全流程通过，无阻塞缺陷 (depends: T5, T6) (covers: S2.1–S2.6)
 
 ## Journey log
 - **T1 存储驱动切换（2026-12-19）**：在 Windows + Node 24.14/24.22 环境下，`better-sqlite3`（11.x/13.x）缺少 Node 24 ABI 137 预编译二进制，本机亦无 Visual Studio C++ 工具链用于 `node-gyp` 源码编译。改为直接使用 Node 24 内置 `node:sqlite`（`DatabaseSync`）配合显式 DDL 迁移与类型安全 SQL 仓储层，零原生编译依赖且测试与运行完全稳定。
+- **T7 独立评审安全加固（2026-12-19）**：独立代码评审检出 Markdown 正则清洗 XSS 绕过、`.svg` 封面上传 XSS 及权限撤销后笔记/书架未二次鉴权 3 项 Critical 缺陷；改用 `@xmldom/xmldom` DOM 白名单清洗（含空标签 XML 兼容规范化）、强制光栅封面格式白名单，并在笔记列表/编辑与书架更新/删除补齐 `canUserAccessBookById` 强校验，补齐全套回归测试后复审通过。
