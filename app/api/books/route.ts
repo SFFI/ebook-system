@@ -8,6 +8,10 @@ import {
   type BookListFilters,
 } from "@/lib/books";
 import { getDb } from "@/lib/db";
+import {
+  computeBufferFingerprint,
+  computeBufferHash,
+} from "@/lib/import-scanner";
 import { parseEbookBuffer } from "@/lib/parsers";
 import {
   deleteBookFile,
@@ -258,6 +262,8 @@ export async function POST(request: Request) {
         summary: rawSummary || parsedMeta.summary || null,
         filePath: savedFile.relativePath,
         fileSize: savedFile.fileSize,
+        fileHash: computeBufferHash(fileBuffer),
+        fileFingerprint: computeBufferFingerprint(fileBuffer),
         coverPath,
         coverSource,
         visibility: BOOK_VISIBILITIES.includes(rawVisibility as BookVisibility)

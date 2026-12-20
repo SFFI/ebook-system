@@ -125,6 +125,35 @@ test.describe.serial("Ebook Reading & Management System E2E", () => {
     await expect(createdRow.getByText("指定用户 (1人)")).toBeVisible();
 
     fs.rmSync(tmpMdPath, { force: true });
+
+    // Directory scan import UI test (server directory scan + batch ACL)
+    const tmpScanDir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-scan-dir-"));
+    fs.mkdirSync(path.join(tmpScanDir, "扫描测试分类"), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmpScanDir, "扫描测试分类", "目录扫描专属书.md"),
+      "# 目录扫描专属书\n\n## 章节一\n通过目录扫描批量入库的受限书籍。\n",
+      "utf8"
+    );
+
+    await page.getByRole("button", { name: "目录扫描导入" }).click();
+    await expect(page.getByRole("tab", { name: "目录扫描" })).toBeVisible();
+    await page.locator("#scan-server-dir-path").fill(tmpScanDir);
+    await page.getByRole("button", { name: "开始扫描" }).click();
+    await expect(page.getByText("目录扫描专属书").first()).toBeVisible({ timeout: 15000 });
+
+    await page.locator('input[name="batch-book-visibility"][value="RESTRICTED"]').check();
+    await page.getByRole("dialog").getByLabel(/林墨轩/).check();
+    await page.getByRole("button", { name: /批量导入所选/ }).click();
+    await expect(page.getByText(/批量导入完成：成功 1 本/)).toBeVisible({ timeout: 15000 });
+    await page
+      .getByRole("dialog")
+      .getByRole("button", { name: "关闭", exact: true })
+      .click();
+    await expect(
+      page.locator("tbody tr", { hasText: "目录扫描专属书" })
+    ).toBeVisible({ timeout: 15000 });
+
+    fs.rmSync(tmpScanDir, { recursive: true, force: true });
     await logout(page);
   });
 

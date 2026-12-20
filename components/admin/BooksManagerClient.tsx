@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Edit3,
   ExternalLink,
+  FolderSearch,
   KeyRound,
   Plus,
   Search,
@@ -15,6 +16,7 @@ import {
   X,
 } from "lucide-react";
 import { CoverArt } from "@/components/CoverArt";
+import { DirectoryImportPanel } from "@/components/admin/DirectoryImportPanel";
 import {
   FORMAT_LABELS,
   READ_STATUS_LABELS,
@@ -173,11 +175,16 @@ export function BooksManagerClient({
   const [formModalOpen, setFormModalOpen] = useState<boolean>(
     Boolean(initialFilters?.openCreateModal)
   );
+  const [createImportMode, setCreateImportMode] = useState<
+    "single" | "directory"
+  >("single");
   const [editingBook, setEditingBook] = useState<BookItem | null>(null);
   const [form, setForm] = useState<BookFormState>(EMPTY_BOOK_FORM);
   const [bookFile, setBookFile] = useState<File | null>(null);
   const [coverFile, setCoverFile] = useState<File | null>(null);
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
+  const [parsingBookFile, setParsingBookFile] = useState<boolean>(false);
+  const [parsedMetaNotice, setParsedMetaNotice] = useState<string | null>(null);
   const [readerSearchInForm, setReaderSearchInForm] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [submittingForm, setSubmittingForm] = useState(false);
@@ -361,12 +368,15 @@ export function BooksManagerClient({
     setSortBy("recent");
   };
 
-  const openCreateModal = () => {
+  const openCreateModal = (mode: "single" | "directory" = "single") => {
     setEditingBook(null);
+    setCreateImportMode(mode);
     setForm(EMPTY_BOOK_FORM);
     setBookFile(null);
     setCoverFile(null);
     setCoverPreviewUrl(null);
+    setParsingBookFile(false);
+    setParsedMetaNotice(null);
     setReaderSearchInForm("");
     setFormError(null);
     setFormModalOpen(true);
@@ -427,14 +437,71 @@ export function BooksManagerClient({
     }
   };
 
-  const handleBookFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleBookFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
     setBookFile(file);
-    if (file) {
-      const inferred = inferFormatFromName(file.name);
-      if (inferred) {
-        setForm((prev) => ({ ...prev, format: inferred }));
+    setParsedMetaNotice(null);
+    if (!file) return;
+
+    const inferred = inferFormatFromName(file.name);
+    if (inferred) {
+      setForm((prev) => ({ ...prev, format: inferred }));
+    }
+
+    if (file.size > 50 * 1024 * 1024) {
+      setParsedMetaNotice("文件较大，保存时将自动提取书籍自带元信息");
+      return;
+    }
+
+    setParsingBookFile(true);
+    try {
+      const fd = new FormData();
+      fd.set("file", file);
+      const res = await fetch("/api/admin/books/parse-preview", {
+        method: "POST",
+        body: fd,
+      });
+      const data = (await res.json()) as {
+        format?: BookFormat;
+        title?: string;
+        author?: string;
+        publisher?: string;
+        publishDate?: string;
+        isbn?: string;
+        summary?: string;
+        hasEmbeddedCover?: boolean;
+        error?: string;
+      };
+      if (!res.ok) {
+        setParsedMetaNotice(
+          data.error || "未能自动解析文件元信息，可手动填写后继续保存"
+        );
+        return;
       }
+
+      setForm((prev) => ({
+        ...prev,
+        format: data.format ?? prev.format,
+        title: prev.title.trim() ? prev.title : data.title || prev.title,
+        author: prev.author.trim() ? prev.author : data.author || prev.author,
+        publisher: prev.publisher.trim()
+          ? prev.publisher
+          : data.publisher || prev.publisher,
+        publishDate: prev.publishDate.trim()
+          ? prev.publishDate
+          : data.publishDate || prev.publishDate,
+        isbn: prev.isbn.trim() ? prev.isbn : data.isbn || prev.isbn,
+        summary: prev.summary.trim() ? prev.summary : data.summary || prev.summary,
+      }));
+      setParsedMetaNotice(
+        data.hasEmbeddedCover
+          ? "已自动读取书籍自带元信息与内嵌封面，以下字段可自由修改"
+          : "已自动读取书籍自带元信息，以下字段可自由修改"
+      );
+    } catch {
+      setParsedMetaNotice("自动读取元信息超时，可手动填写后保存");
+    } finally {
+      setParsingBookFile(false);
     }
   };
 
@@ -775,14 +842,24 @@ export function BooksManagerClient({
             共 {books.length} 本电子书，当前筛选显示 {filteredBooks.length} 本
           </p>
         </div>
-        <button
-          type="button"
-          onClick={openCreateModal}
-          className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-indigo-700"
-        >
-          <Plus className="h-4 w-4" />
-          <span>新建书籍</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => openCreateModal("single")}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-indigo-600 px-4 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-indigo-700"
+          >
+            <Plus className="h-4 w-4" />
+            <span>新建书籍</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => openCreateModal("directory")}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 shadow-xs transition hover:border-indigo-300 hover:text-indigo-700"
+          >
+            <FolderSearch className="h-4 w-4" />
+            <span>目录扫描导入</span>
+          </button>
+        </div>
       </div>
 
       {/* Filter Bar */}
@@ -1116,6 +1193,52 @@ export function BooksManagerClient({
               </button>
             </div>
 
+            {!editingBook && (
+              <div
+                className="flex items-center gap-2 border-b border-slate-200 bg-slate-50/80 px-6 py-2.5"
+                role="tablist"
+                aria-label="书籍导入方式"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={createImportMode === "single"}
+                  onClick={() => setCreateImportMode("single")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    createImportMode === "single"
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "text-slate-600 hover:bg-white hover:text-slate-900"
+                  }`}
+                >
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>单本上传</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={createImportMode === "directory"}
+                  onClick={() => setCreateImportMode("directory")}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                    createImportMode === "directory"
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "text-slate-600 hover:bg-white hover:text-slate-900"
+                  }`}
+                >
+                  <FolderSearch className="h-3.5 w-3.5" />
+                  <span>目录扫描</span>
+                </button>
+              </div>
+            )}
+
+            {!editingBook && createImportMode === "directory" ? (
+              <DirectoryImportPanel
+                categories={categories}
+                seriesList={seriesList}
+                users={users}
+                onImported={refreshBooks}
+                onClose={closeFormModal}
+              />
+            ) : (
             <form
               onSubmit={handleSaveBook}
               className="flex-1 space-y-5 overflow-y-auto px-6 py-5"
@@ -1147,8 +1270,18 @@ export function BooksManagerClient({
                       className="block w-full rounded-lg border border-slate-200 bg-white text-xs text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
                     />
                     <p className="mt-1.5 text-[11px] text-slate-500">
-                      支持 .epub、.txt、.pdf、.md；上传 EPUB 时，书名/作者/简介/出版社/ISBN 与内嵌封面留空将自动提取。
+                      支持 .epub、.txt、.pdf、.md；选择文件后将自动读取书籍自带信息并回填到下方表单，可自由修改。
                     </p>
+                    {parsingBookFile && (
+                      <p className="mt-1 text-[11px] font-medium text-indigo-600">
+                        正在读取书籍自带元信息...
+                      </p>
+                    )}
+                    {parsedMetaNotice && !parsingBookFile && (
+                      <p className="mt-1 rounded-md border border-emerald-200 bg-emerald-50/80 px-2.5 py-1 text-[11px] font-medium text-emerald-800">
+                        {parsedMetaNotice}
+                      </p>
+                    )}
                   </div>
 
                   <div>
@@ -1707,6 +1840,7 @@ export function BooksManagerClient({
                 </button>
               </div>
             </form>
+            )}
           </div>
         </div>
       )}

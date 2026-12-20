@@ -81,6 +81,8 @@ export interface BookRecord {
   summary: string | null;
   file_path: string;
   file_size: number;
+  file_hash: string | null;
+  file_fingerprint: string | null;
   cover_path: string | null;
   cover_source: CoverSource;
   visibility: BookVisibility;

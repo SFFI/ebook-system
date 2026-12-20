@@ -66,6 +66,8 @@ CREATE TABLE IF NOT EXISTS books (
   summary TEXT,
   file_path TEXT NOT NULL,
   file_size INTEGER NOT NULL DEFAULT 0,
+  file_hash TEXT,
+  file_fingerprint TEXT,
   cover_path TEXT,
   cover_source TEXT NOT NULL DEFAULT 'GENERATED' CHECK (cover_source IN ('UPLOAD', 'EPUB', 'GENERATED')),
   visibility TEXT NOT NULL DEFAULT 'PUBLIC' CHECK (visibility IN ('PUBLIC', 'RESTRICTED', 'PRIVATE')),
@@ -81,6 +83,8 @@ CREATE INDEX IF NOT EXISTS idx_books_category_id ON books(category_id);
 CREATE INDEX IF NOT EXISTS idx_books_series_id ON books(series_id);
 CREATE INDEX IF NOT EXISTS idx_books_visibility ON books(visibility);
 CREATE INDEX IF NOT EXISTS idx_books_format ON books(format);
+CREATE INDEX IF NOT EXISTS idx_books_file_hash ON books(file_hash);
+CREATE INDEX IF NOT EXISTS idx_books_file_fingerprint ON books(file_fingerprint);
 
 CREATE TABLE IF NOT EXISTS book_user_access (
   book_id INTEGER NOT NULL,

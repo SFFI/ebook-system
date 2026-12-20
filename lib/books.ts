@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { DatabaseSync } from "node:sqlite";
@@ -490,6 +491,8 @@ export interface CreateBookInput {
   summary?: string | null;
   filePath: string;
   fileSize: number;
+  fileHash?: string | null;
+  fileFingerprint?: string | null;
   coverPath?: string | null;
   coverSource?: "UPLOAD" | "EPUB" | "GENERATED";
   visibility?: BookVisibility;
@@ -541,9 +544,9 @@ export function createBookRecord(
         `INSERT INTO books (
           title, subtitle, author, rating, publisher, publish_date, isbn,
           format, read_status, tags_json, category_id, series_id, series_order,
-          summary, file_path, file_size, cover_path, cover_source, visibility,
+          summary, file_path, file_size, file_hash, file_fingerprint, cover_path, cover_source, visibility,
           uploaded_by, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         title,
@@ -562,6 +565,8 @@ export function createBookRecord(
         input.summary?.trim() || null,
         input.filePath,
         input.fileSize,
+        input.fileHash ?? null,
+        input.fileFingerprint ?? null,
         input.coverPath ?? null,
         coverSource,
         visibility,
@@ -619,6 +624,8 @@ export interface UpdateBookInput {
   summary?: string | null;
   filePath?: string;
   fileSize?: number;
+  fileHash?: string | null;
+  fileFingerprint?: string | null;
   coverPath?: string | null;
   coverSource?: "UPLOAD" | "EPUB" | "GENERATED";
   removeCover?: boolean;
@@ -687,6 +694,12 @@ export function updateBookRecord(
 
   const nextFilePath = input.filePath ?? existing.file_path;
   const nextFileSize = input.fileSize ?? existing.file_size;
+  const nextFileHash =
+    input.fileHash !== undefined ? input.fileHash : existing.file_hash;
+  const nextFileFingerprint =
+    input.fileFingerprint !== undefined
+      ? input.fileFingerprint
+      : existing.file_fingerprint;
 
   let oldCoverToDelete: string | null = null;
   let nextCoverPath = existing.cover_path;
@@ -716,7 +729,7 @@ export function updateBookRecord(
          SET title = ?, subtitle = ?, author = ?, rating = ?, publisher = ?,
              publish_date = ?, isbn = ?, format = ?, read_status = ?, tags_json = ?,
              category_id = ?, series_id = ?, series_order = ?, summary = ?,
-             file_path = ?, file_size = ?, cover_path = ?, cover_source = ?,
+             file_path = ?, file_size = ?, file_hash = ?, file_fingerprint = ?, cover_path = ?, cover_source = ?,
              visibility = ?, updated_at = ?
          WHERE id = ?`
       )
@@ -741,6 +754,8 @@ export function updateBookRecord(
         input.summary !== undefined ? input.summary?.trim() || null : existing.summary,
         nextFilePath,
         nextFileSize,
+        nextFileHash,
+        nextFileFingerprint,
         nextCoverPath,
         nextCoverSource,
         nextVisibility,

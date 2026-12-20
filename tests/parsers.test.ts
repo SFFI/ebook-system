@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
 import JSZip from "jszip";
-import { PDFDocument } from "pdf-lib";
+import { PDFDict, PDFDocument, PDFName, PDFString } from "pdf-lib";
 import {
   parseEpubBuffer,
   parseTxtBuffer,
@@ -308,6 +308,32 @@ describe("Ebook format parsers", () => {
     expect(parsed.toc).toEqual([]);
 
     await expect(parsePdfBuffer(Buffer.from("not-a-pdf"))).rejects.toThrow();
+  });
+
+  it("parses PDF resiliently when CreationDate or Info metadata contains malformed bytes", async () => {
+    const doc = await PDFDocument.create();
+    doc.setTitle("小王子");
+    doc.setAuthor("Antoine de Saint-Exupéry");
+    doc.addPage([595.28, 841.89]);
+    doc.addPage([595.28, 841.89]);
+    // Inject a malformed /CreationDate string that causes pdf-lib's getCreationDate() to throw
+    const infoRef = doc.context.trailerInfo.Info;
+    const infoDict = doc.context.lookup(infoRef);
+    expect(infoDict).toBeInstanceOf(PDFDict);
+    (infoDict as PDFDict).set(
+      PDFName.of("CreationDate"),
+      PDFString.of("ó\uFFFD…à5\u0015<ê8ËºPß½ýé")
+    );
+
+    const malformedPdf = Buffer.from(await doc.save());
+    const parsed = await parsePdfBuffer(malformedPdf, "The Little Prince");
+
+    expect(parsed.format).toBe("PDF");
+    expect(parsed.totalPages).toBe(2);
+    expect(parsed.title).toBe("小王子");
+    expect(parsed.author).toBe("Antoine de Saint-Exupéry");
+    // Malformed CreationDate/ModDate must never throw and simply omits publishDate
+    expect(parsed.metadata?.publishDate).toBeUndefined();
   });
 
   it("dispatches all four formats via parseEbookBuffer", async () => {

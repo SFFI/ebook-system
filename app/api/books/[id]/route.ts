@@ -10,6 +10,10 @@ import {
   type UpdateBookInput,
 } from "@/lib/books";
 import { getDb } from "@/lib/db";
+import {
+  computeBufferFingerprint,
+  computeBufferHash,
+} from "@/lib/import-scanner";
 import { parseEbookBuffer } from "@/lib/parsers";
 import {
   deleteBookFile,
@@ -183,6 +187,8 @@ export async function PATCH(request: Request, context: RouteContext) {
         patch.format = format;
         patch.filePath = saved.relativePath;
         patch.fileSize = saved.fileSize;
+        patch.fileHash = computeBufferHash(buf);
+        patch.fileFingerprint = computeBufferFingerprint(buf);
       } else if (formData.has("format")) {
         const rawFormat = String(formData.get("format") ?? "").toUpperCase() as BookFormat;
         if (BOOK_FORMATS.includes(rawFormat)) patch.format = rawFormat;

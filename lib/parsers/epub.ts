@@ -552,9 +552,23 @@ function parseNcxToc(ncxDoc: Document, ncxPath: string): Map<string, string> {
   return tocMap;
 }
 
-export async function parseEpubBuffer(
+export interface EpubMetadataPreview {
+  metadata: ParsedEbookMetadata;
+  hasEmbeddedCover: boolean;
+}
+
+function parseXmlText(parser: DOMParser, raw: string, contextLabel: string): Document {
+  const normalized = raw.replace(/^\uFEFF/, "").replace(/^\s+/, "");
+  try {
+    return parser.parseFromString(normalized, "application/xml");
+  } catch (err) {
+    throw new Error(`${contextLabel} 解析失败 (${String(err)})`);
+  }
+}
+
+export async function parseEpubMetadataOnly(
   buffer: Buffer
-): Promise<ParsedEbookContent & { metadata: ParsedEbookMetadata }> {
+): Promise<EpubMetadataPreview> {
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(buffer);
@@ -570,15 +584,11 @@ export async function parseEpubBuffer(
     throw new Error("无效的 EPUB 文件：缺少 META-INF/container.xml");
   }
 
-  let containerDoc: Document;
-  try {
-    containerDoc = parser.parseFromString(
-      await containerEntry.async("text"),
-      "application/xml"
-    );
-  } catch (err) {
-    throw new Error(`无效的 EPUB 文件：META-INF/container.xml 解析失败 (${String(err)})`);
-  }
+  const containerDoc = parseXmlText(
+    parser,
+    await containerEntry.async("text"),
+    "无效的 EPUB 文件：META-INF/container.xml"
+  );
 
   const rootfiles = getElementsByLocalName(containerDoc, "rootfile");
   let opfPath = "";
@@ -599,12 +609,162 @@ export async function parseEpubBuffer(
     throw new Error(`无效的 EPUB 文件：找不到 OPF 描述文件 (${opfPath})`);
   }
 
-  let opfDoc: Document;
-  try {
-    opfDoc = parser.parseFromString(await opfEntry.async("text"), "application/xml");
-  } catch (err) {
-    throw new Error(`无效的 EPUB 文件：OPF 文件解析失败 (${String(err)})`);
+  const opfDoc = parseXmlText(
+    parser,
+    await opfEntry.async("text"),
+    "无效的 EPUB 文件：OPF 文件"
+  );
+
+  const opfDir = getDirname(opfPath);
+  const metadataElements = getElementsByLocalName(opfDoc, "metadata");
+  const metadataEl = metadataElements[0] ?? null;
+  const parsedMetadata: ParsedEbookMetadata = {};
+
+  if (metadataEl) {
+    const titles = getElementsByLocalName(metadataEl, "title")
+      .map((el) => normalizeWhitespace(el.textContent || ""))
+      .filter(Boolean);
+    if (titles.length > 0) parsedMetadata.title = titles[0];
+
+    const creators = Array.from(
+      new Set(
+        getElementsByLocalName(metadataEl, "creator")
+          .map((el) => normalizeWhitespace(el.textContent || ""))
+          .filter(Boolean)
+      )
+    );
+    if (creators.length > 0) parsedMetadata.author = creators.join("、");
+
+    const descriptions = getElementsByLocalName(metadataEl, "description")
+      .map((el) => stripHtmlTags(el.textContent || ""))
+      .filter(Boolean);
+    if (descriptions.length > 0) parsedMetadata.summary = descriptions[0];
+
+    const publishers = getElementsByLocalName(metadataEl, "publisher")
+      .map((el) => normalizeWhitespace(el.textContent || ""))
+      .filter(Boolean);
+    if (publishers.length > 0) parsedMetadata.publisher = publishers[0];
+
+    const dateEls = getElementsByLocalName(metadataEl, "date");
+    let rawDate: string | undefined;
+    for (const el of dateEls) {
+      const event = (getAttribute(el, "event") || "").toLowerCase();
+      if (event === "publication") {
+        rawDate = el.textContent || undefined;
+        break;
+      }
+    }
+    if (!rawDate && dateEls.length > 0) rawDate = dateEls[0].textContent || undefined;
+    const normalizedDate = normalizePublishDate(rawDate);
+    if (normalizedDate) parsedMetadata.publishDate = normalizedDate;
+
+    const isbn = extractIsbn(getElementsByLocalName(metadataEl, "identifier"));
+    if (isbn) parsedMetadata.isbn = isbn;
   }
+
+  const manifestById = new Map<string, ManifestItem>();
+  const manifestItems: ManifestItem[] = [];
+  for (const itemEl of getElementsByLocalName(opfDoc, "item")) {
+    const id = itemEl.getAttribute("id") || "";
+    const href = itemEl.getAttribute("href") || "";
+    if (!id || !href) continue;
+    const mediaType = (itemEl.getAttribute("media-type") || "").toLowerCase();
+    const properties = (getAttribute(itemEl, "properties") || "")
+      .toLowerCase()
+      .split(/\s+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const item: ManifestItem = {
+      id,
+      href,
+      resolvedPath: resolveZipPath(opfDir, href),
+      mediaType,
+      properties,
+    };
+    manifestById.set(id, item);
+    manifestItems.push(item);
+  }
+
+  let coverItem: ManifestItem | undefined;
+  if (metadataEl) {
+    for (const meta of getElementsByLocalName(metadataEl, "meta")) {
+      const name = (meta.getAttribute("name") || "").toLowerCase();
+      const content = meta.getAttribute("content");
+      if (name === "cover" && content && manifestById.has(content)) {
+        coverItem = manifestById.get(content);
+        break;
+      }
+    }
+  }
+  if (!coverItem) {
+    coverItem = manifestItems.find(
+      (item) =>
+        item.properties.includes("cover-image") || item.id.toLowerCase() === "cover-image"
+    );
+  }
+  if (!coverItem) {
+    coverItem = manifestItems.find(
+      (item) =>
+        item.mediaType.startsWith("image/") &&
+        (item.id.toLowerCase().includes("cover") || item.href.toLowerCase().includes("cover"))
+    );
+  }
+
+  const hasEmbeddedCover = Boolean(
+    coverItem && findZipEntry(lookup, coverItem.resolvedPath)
+  );
+
+  return { metadata: parsedMetadata, hasEmbeddedCover };
+}
+
+export async function parseEpubBuffer(
+  buffer: Buffer
+): Promise<ParsedEbookContent & { metadata: ParsedEbookMetadata }> {
+  let zip: JSZip;
+  try {
+    zip = await JSZip.loadAsync(buffer);
+  } catch {
+    throw new Error("无法解析 EPUB 文件：压缩包已损坏或不是有效的 EPUB 格式");
+  }
+
+  const lookup = createZipLookup(zip);
+  const parser = createXmlParser();
+
+  const containerEntry = findZipEntry(lookup, "META-INF/container.xml");
+  if (!containerEntry) {
+    throw new Error("无效的 EPUB 文件：缺少 META-INF/container.xml");
+  }
+
+  const containerDoc = parseXmlText(
+    parser,
+    await containerEntry.async("text"),
+    "无效的 EPUB 文件：META-INF/container.xml"
+  );
+
+  const rootfiles = getElementsByLocalName(containerDoc, "rootfile");
+  let opfPath = "";
+  for (const rf of rootfiles) {
+    const fullPath = rf.getAttribute("full-path");
+    if (fullPath && fullPath.trim()) {
+      opfPath = normalizeZipPath(fullPath.trim());
+      break;
+    }
+  }
+
+  if (!opfPath) {
+    throw new Error("无效的 EPUB 文件：container.xml 中未声明 OPF 路径");
+  }
+
+  const opfEntry = findZipEntry(lookup, opfPath);
+  if (!opfEntry) {
+    throw new Error(`无效的 EPUB 文件：找不到 OPF 描述文件 (${opfPath})`);
+  }
+
+  const opfDoc = parseXmlText(
+    parser,
+    await opfEntry.async("text"),
+    "无效的 EPUB 文件：OPF 文件"
+  );
 
   const opfDir = getDirname(opfPath);
   const metadataElements = getElementsByLocalName(opfDoc, "metadata");

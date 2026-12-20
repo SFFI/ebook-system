@@ -51,6 +51,18 @@ export function getDb(dbPath?: string): DatabaseSync {
 
 export function initSchema(db: DatabaseSync): void {
   db.exec(SCHEMA_SQL);
+  const bookCols = db
+    .prepare("PRAGMA table_info(books)")
+    .all() as { name: string }[];
+  const colNames = new Set(bookCols.map((c) => c.name));
+  if (!colNames.has("file_hash")) {
+    db.exec("ALTER TABLE books ADD COLUMN file_hash TEXT");
+  }
+  if (!colNames.has("file_fingerprint")) {
+    db.exec("ALTER TABLE books ADD COLUMN file_fingerprint TEXT");
+  }
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_file_hash ON books(file_hash)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_file_fingerprint ON books(file_fingerprint)");
 }
 
 export function resetDbForPath(dbPath: string): void {

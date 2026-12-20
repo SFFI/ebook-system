@@ -4,7 +4,7 @@ import { parseTxtBuffer } from "./txt";
 import { parseMarkdownBuffer } from "./markdown";
 import { parsePdfBuffer } from "./pdf";
 
-export { parseEpubBuffer } from "./epub";
+export { parseEpubBuffer, parseEpubMetadataOnly } from "./epub";
 export { parseTxtBuffer } from "./txt";
 export { parseMarkdownBuffer } from "./markdown";
 export { parsePdfBuffer } from "./pdf";
