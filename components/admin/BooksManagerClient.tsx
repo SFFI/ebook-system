@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
@@ -185,6 +185,7 @@ export function BooksManagerClient({
   const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
   const [parsingBookFile, setParsingBookFile] = useState<boolean>(false);
   const [parsedMetaNotice, setParsedMetaNotice] = useState<string | null>(null);
+  const parsePreviewReqIdRef = useRef<number>(0);
   const [readerSearchInForm, setReaderSearchInForm] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [submittingForm, setSubmittingForm] = useState(false);
@@ -406,6 +407,8 @@ export function BooksManagerClient({
     setBookFile(null);
     setCoverFile(null);
     setCoverPreviewUrl(null);
+    setParsingBookFile(false);
+    setParsedMetaNotice(null);
     setReaderSearchInForm("");
     setFormError(null);
     setFormModalOpen(true);
@@ -453,6 +456,7 @@ export function BooksManagerClient({
       return;
     }
 
+    const reqId = ++parsePreviewReqIdRef.current;
     setParsingBookFile(true);
     try {
       const fd = new FormData();
@@ -472,6 +476,7 @@ export function BooksManagerClient({
         hasEmbeddedCover?: boolean;
         error?: string;
       };
+      if (parsePreviewReqIdRef.current !== reqId) return;
       if (!res.ok) {
         setParsedMetaNotice(
           data.error || "未能自动解析文件元信息，可手动填写后继续保存"
@@ -499,9 +504,12 @@ export function BooksManagerClient({
           : "已自动读取书籍自带元信息，以下字段可自由修改"
       );
     } catch {
+      if (parsePreviewReqIdRef.current !== reqId) return;
       setParsedMetaNotice("自动读取元信息超时，可手动填写后保存");
     } finally {
-      setParsingBookFile(false);
+      if (parsePreviewReqIdRef.current === reqId) {
+        setParsingBookFile(false);
+      }
     }
   };
 

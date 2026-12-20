@@ -16,6 +16,12 @@ interface EntryMetaInput {
   coverFieldName?: string | null;
 }
 
+function parsePositiveInt(raw: FormDataEntryValue | null): number | null {
+  if (raw === null || raw === "") return null;
+  const n = Number(raw);
+  return Number.isInteger(n) && n > 0 ? n : null;
+}
+
 export async function POST(request: Request) {
   const auth = await requireApiAdmin(request);
   if ("errorResponse" in auth) return auth.errorResponse;
@@ -35,9 +41,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "无法解析上传表单" }, { status: 400 });
   }
 
+  // Preserve 0-byte File entries so positional alignment with metaList[i] stays 1:1
   const files = formData
     .getAll("files")
-    .filter((f): f is File => f instanceof File && f.size > 0);
+    .filter((f): f is File => f instanceof File);
 
   if (files.length === 0) {
     return NextResponse.json(
@@ -101,14 +108,21 @@ export async function POST(request: Request) {
   const autoCategoryFromSubDir = formData.get("autoCategoryFromSubDir") === "true";
   const skipDuplicates = formData.get("skipDuplicates") !== "false";
 
+  const MAX_UPLOAD_BYTES = 120 * 1024 * 1024;
   const uploadedEntries: UploadedBookEntry[] = [];
   for (let i = 0; i < files.length; i++) {
     const file = files[i];
+    if (file.size > MAX_UPLOAD_BYTES) {
+      return NextResponse.json(
+        { error: `文件 ${file.name} 超过单次上传大小上限（120MB）` },
+        { status: 400 }
+      );
+    }
     const meta = metaList[i] ?? {};
     let cover: UploadedBookEntry["cover"] = null;
     if (meta.coverFieldName) {
       const coverFile = formData.get(meta.coverFieldName);
-      if (coverFile instanceof File && coverFile.size > 0) {
+      if (coverFile instanceof File && coverFile.size > 0 && coverFile.size <= 10 * 1024 * 1024) {
         cover = {
           fileName: coverFile.name,
           mimeType: coverFile.type,
@@ -120,7 +134,7 @@ export async function POST(request: Request) {
     uploadedEntries.push({
       fileName: file.name,
       mimeType: file.type,
-      buffer: Buffer.from(await file.arrayBuffer()),
+      buffer: file.size > 0 ? Buffer.from(await file.arrayBuffer()) : Buffer.alloc(0),
       title: typeof meta.title === "string" ? meta.title : undefined,
       author: typeof meta.author === "string" ? meta.author : undefined,
       format:
@@ -140,8 +154,8 @@ export async function POST(request: Request) {
     const summary = await importUploadedBookBatch(
       uploadedEntries,
       {
-        categoryId: rawCat && String(rawCat).trim() ? Number(rawCat) : null,
-        seriesId: rawSeries && String(rawSeries).trim() ? Number(rawSeries) : null,
+        categoryId: parsePositiveInt(rawCat),
+        seriesId: parsePositiveInt(rawSeries),
         visibility,
         allowedUserIds,
         tags,

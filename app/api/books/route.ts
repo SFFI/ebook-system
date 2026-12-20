@@ -160,6 +160,13 @@ export async function POST(request: Request) {
     );
   }
 
+  if (fileEntry.size > 120 * 1024 * 1024) {
+    return NextResponse.json(
+      { error: "电子书文件超过上传上限（最大支持 120MB）" },
+      { status: 400 }
+    );
+  }
+
   // Cover: validate raster format BEFORE writing files to disk
   const coverEntry = formData.get("cover");
   let uploadedCoverBuffer: Buffer | null = null;

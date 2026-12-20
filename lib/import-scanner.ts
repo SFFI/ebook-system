@@ -580,11 +580,19 @@ export async function importScannedLocalBooks(
         (parsed.author !== "未知作者" ? parsed.author : meta.author?.trim()) ||
         "未知作者";
 
-      // Resolve cover: sibling cover image > EPUB embedded cover > generated fallback
+      // Resolve cover: sibling cover image (same directory, non-symlink, <=10MB) > EPUB embedded cover > generated fallback
       let coverSource: "UPLOAD" | "EPUB" | "GENERATED" = "GENERATED";
       if (entry.siblingCoverPath) {
         const resolvedCover = path.resolve(entry.siblingCoverPath);
-        if (fs.existsSync(resolvedCover) && fs.statSync(resolvedCover).isFile()) {
+        const bookDir = path.dirname(resolvedFile);
+        const coverDir = path.dirname(resolvedCover);
+        if (
+          coverDir === bookDir &&
+          fs.existsSync(resolvedCover) &&
+          !fs.lstatSync(resolvedCover).isSymbolicLink() &&
+          fs.statSync(resolvedCover).isFile() &&
+          fs.statSync(resolvedCover).size <= 10 * 1024 * 1024
+        ) {
           const coverCheck = validateRasterCoverFile(path.basename(resolvedCover));
           if (coverCheck.valid) {
             savedCoverPath = saveCoverBuffer(

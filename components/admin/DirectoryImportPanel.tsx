@@ -77,8 +77,8 @@ function extractLocalFolderCandidates(fileList: File[]): LocalFolderCandidate[] 
     const parts = rel.split("/").filter(Boolean);
     const fileName = parts[parts.length - 1] || file.name;
     const dirParts = parts.slice(0, -1);
-    // Drop root selected folder name when computing subDir
-    const subDir = dirParts.length > 1 ? dirParts[dirParts.length - 1] : null;
+    // Align with server scan: first-level subdirectory under root folder
+    const subDir = dirParts.length > 1 ? dirParts[1] : null;
     const dirKey = dirParts.join("/").toLowerCase();
     const ext = fileName.split(".").pop()?.toLowerCase() || "";
     const stem = fileName.slice(0, Math.max(0, fileName.length - ext.length - 1)).toLowerCase();
@@ -124,13 +124,18 @@ function extractLocalFolderCandidates(fileList: File[]): LocalFolderCandidate[] 
 
 async function readDroppedDirectory(
   entry: FileSystemEntry,
-  prefix: string
+  prefix: string,
+  depth = 0,
+  collectedCount = { count: 0 }
 ): Promise<File[]> {
+  if (collectedCount.count >= 500 || depth > 5) return [];
+
   if (entry.isFile) {
     const fileEntry = entry as FileSystemFileEntry;
     return new Promise((resolve) => {
       fileEntry.file(
         (file) => {
+          collectedCount.count++;
           try {
             Object.defineProperty(file, "webkitRelativePath", {
               value: prefix ? `${prefix}/${file.name}` : file.name,
@@ -171,8 +176,11 @@ async function readDroppedDirectory(
 
     const collected: File[] = [];
     for (const child of allEntries) {
+      if (collectedCount.count >= 500) break;
       if (child.name.startsWith(".")) continue;
-      collected.push(...(await readDroppedDirectory(child, nextPrefix)));
+      collected.push(
+        ...(await readDroppedDirectory(child, nextPrefix, depth + 1, collectedCount))
+      );
     }
     return collected;
   }
@@ -402,7 +410,7 @@ export function DirectoryImportPanel({
           fd.append(coverFieldName, item.coverFile, item.coverFile.name);
         }
         entriesMeta.push({
-          title: item.fileName.replace(/\.[^.]+$/, ""),
+          title: "",
           subDir: item.subDir,
           format: item.format,
           coverFieldName,
@@ -434,6 +442,7 @@ export function DirectoryImportPanel({
       }
 
       setSummary(data);
+      setSelectedLocalIds(new Set());
       await onImported();
     } catch {
       setErrorMsg("网络请求失败，批量上传未完成");

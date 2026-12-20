@@ -11,6 +11,26 @@ function cleanPdfText(value: string | undefined): string | undefined {
 function formatPdfDate(rawDate: string | undefined): string | undefined {
   if (!rawDate) return undefined;
   const trimmed = rawDate.trim();
+  // ISO YYYY-MM-DD form
+  const isoMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (isoMatch) {
+    const year = Number(isoMatch[1]);
+    const month = Number(isoMatch[2]);
+    const day = Number(isoMatch[3]);
+    if (year >= 1400 && year <= 2200 && month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      const d = new Date(Date.UTC(year, month - 1, day));
+      if (
+        !Number.isNaN(d.getTime()) &&
+        d.getUTCFullYear() === year &&
+        d.getUTCMonth() === month - 1 &&
+        d.getUTCDate() === day
+      ) {
+        return d.toISOString().slice(0, 10);
+      }
+    }
+    return undefined;
+  }
+
   // Standard PDF date: D:YYYYMMDDHHmmSSOHH'mm'
   const match =
     /^(?:D:)?(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?/.exec(trimmed);
@@ -23,12 +43,29 @@ function formatPdfDate(rawDate: string | undefined): string | undefined {
   const minute = match[5] ? Number(match[5]) : 0;
   const second = match[6] ? Number(match[6]) : 0;
 
-  if (year < 1400 || year > 2200 || month < 1 || month > 12 || day < 1 || day > 31) {
+  if (
+    year < 1400 ||
+    year > 2200 ||
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  ) {
     return undefined;
   }
 
   const d = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
-  if (Number.isNaN(d.getTime())) return undefined;
+  if (
+    Number.isNaN(d.getTime()) ||
+    d.getUTCFullYear() !== year ||
+    d.getUTCMonth() !== month - 1 ||
+    d.getUTCDate() !== day
+  ) {
+    return undefined;
+  }
   return d.toISOString().slice(0, 10);
 }
 
@@ -198,12 +235,14 @@ function tryExtractFromCompressedObjStm(buffer: Buffer): CompressedObjStmData {
       continue;
     }
     try {
-      const inflated = zlib.inflateSync(streamBytes).toString("latin1");
+      const inflated = zlib
+        .inflateSync(streamBytes, { maxOutputLength: 8 * 1024 * 1024 })
+        .toString("latin1");
       textChunks.push(inflated);
       const c = extractMaxPageCountFromText(inflated);
       if (c > result.totalPages) result.totalPages = c;
     } catch {
-      // Not zlib or malformed stream; ignore safely
+      // Not zlib, exceeds cap, or malformed stream; ignore safely
     }
   }
 
@@ -231,10 +270,9 @@ export interface FastPdfInspection {
 }
 
 export function inspectPdfBufferFast(buffer: Buffer): FastPdfInspection {
-  // Spec allows %PDF- within the first 1024 bytes
+  // Spec allows %PDF-M.N within the first 1024 bytes
   const headerSlice = buffer.subarray(0, Math.min(buffer.length, 1024)).toString("latin1");
-  const headerIdx = headerSlice.indexOf("%PDF-");
-  if (headerIdx === -1) {
+  if (!/%PDF-\d\.\d/.test(headerSlice)) {
     return { validPdf: false, totalPages: 0 };
   }
 
@@ -244,6 +282,14 @@ export function inspectPdfBufferFast(buffer: Buffer): FastPdfInspection {
   const head = buffer.subarray(0, headLen).toString("latin1");
   const tail = buffer.subarray(tailStart).toString("latin1");
   const combined = tailStart <= headLen ? head : `${head}\n${tail}`;
+
+  const hasPdfStructure =
+    /(?:\bobj\b|\bendobj\b|\bstartxref\b|%%EOF\b|\/Root\b|\/Type\s*\/Pages\b)/.test(
+      combined
+    );
+  if (!hasPdfStructure) {
+    return { validPdf: false, totalPages: 0 };
+  }
 
   let title = extractPdfInfoString(combined, "/Title");
   let author = extractPdfInfoString(combined, "/Author");

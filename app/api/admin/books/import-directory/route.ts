@@ -75,18 +75,18 @@ export async function POST(request: Request) {
         : undefined,
     }));
 
+  const parseOptionalPositiveInt = (val: unknown): number | null => {
+    if (val === null || val === undefined || val === "") return null;
+    const n = Number(val);
+    return Number.isInteger(n) && n > 0 ? n : null;
+  };
+
   try {
     const summary = await importScannedLocalBooks(
       parsedItems,
       {
-        categoryId:
-          categoryId === null || categoryId === undefined || categoryId === ""
-            ? null
-            : Number(categoryId),
-        seriesId:
-          seriesId === null || seriesId === undefined || seriesId === ""
-            ? null
-            : Number(seriesId),
+        categoryId: parseOptionalPositiveInt(categoryId),
+        seriesId: parseOptionalPositiveInt(seriesId),
         visibility,
         allowedUserIds: Array.isArray(allowedUserIds)
           ? allowedUserIds

@@ -52,6 +52,13 @@ export async function POST(request: Request) {
     );
   }
 
+  if (fileEntry.size > 120 * 1024 * 1024) {
+    return NextResponse.json(
+      { error: "文件过大（最大支持 120MB）" },
+      { status: 400 }
+    );
+  }
+
   const buffer = Buffer.from(await fileEntry.arrayBuffer());
   const fallbackName = path.basename(fileEntry.name, path.extname(fileEntry.name));
 

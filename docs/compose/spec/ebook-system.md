@@ -1,7 +1,7 @@
 ---
 feature: ebook-system
 status: delivered
-updated: 2026-12-19
+updated: 2026-12-20
 source: feat/ebook-system
 ---
 
@@ -10,17 +10,18 @@ source: feat/ebook-system
 ## Report
 
 **What was built** — 面向团队与读者的全栈电子书阅读与管理系统（Next.js 15 App Router + TypeScript + Tailwind CSS + Node 24 原生 `node:sqlite`），分为管理端（`/admin/**`）与阅读客户端（`/`）：
-- **管理端**：提供运营数据仪表盘（`/admin`）、完整书籍管理与文件/封面上传（支持 EPUB 自动提取元数据与封面，光栅封面白名单校验，全字段元数据含作者/评分/出版社/出版日期/ISBN/格式/阅读状态/标签/分类/丛书卷序/三态可见性）、按书授权与按用户批量分配书籍权限双向入口、多级防环分类树目录（`/admin/categories`）、丛书管理与卷册编排（`/admin/series`），以及账号生命周期与角色权限管理（`/admin/users`）。
+- **管理端**：提供运营数据仪表盘（`/admin`）、双模式电子书导入（**单本书籍导入**：选择文件后即时解析并回填书名/作者/出版社/出版日期/ISBN/简介/内嵌封面提示，支持自由修改后保存；**本地目录扫描导入**：支持服务端目录只读扫描预览去重、按子目录自动归类与批量权限分配，以及浏览器本地文件夹选择/拖拽批量上传）、完整元数据与光栅封面上传编辑、按书授权与按用户批量分配书籍权限双向入口、多级防环分类树目录（`/admin/categories`）、丛书管理与卷册编排（`/admin/series`），以及账号生命周期与角色权限管理（`/admin/users`）。
 - **客户端与在线阅读器**：提供首页继续阅读/上新/高分推荐/丛书专区（`/`）、多维检索与筛选书库（`/books`）、书籍详情与丛书卷序跳转（`/books/[id]`、`/series`）、个人书架状态管理（`/shelf`）、个人书签与划线笔记中心（`/notes`），以及支持 **EPUB / TXT / Markdown / PDF** 四格式的沉浸式在线阅读器（`/read/[id]`），内置目录跳转、字号/行距/三套主题切换、自动进度续读与书签笔记。
-- **安全与隔离**：`scryptSync` 密码哈希 + SQLite 会话 Cookie；`PUBLIC`/`RESTRICTED`/`PRIVATE` 三态可见性在列表、详情、正文、HTTP Range 文件流、书架、进度和笔记全链路强校验（含权限撤销后即时拦截）；EPUB 与 Markdown 均采用严格 DOM 白名单清洗阻断 XSS；附 8 本真实可读多格式演示书库与 3 个演示账号。
+- **安全与健壮性**：`scryptSync` 密码哈希 + SQLite 会话 Cookie；`PUBLIC`/`RESTRICTED`/`PRIVATE` 三态可见性在列表、详情、正文、HTTP Range 文件流、书架、进度和笔记全链路强校验（含权限撤销后即时拦截）；EPUB 与 Markdown 均采用严格 DOM 白名单清洗阻断 XSS；PDF 解析支持畸形日期/压缩 `/ObjStm`/UTF-16BE 容错与快速结构校验；提供 `file_hash`/`file_fingerprint` 增量迁移索引兼容旧库；附 8 本真实可读多格式演示书库与 3 个演示账号。
 
 **Verification** —
 - `npm.cmd run typecheck`: **PASS**（0 TypeScript errors）
-- `npm.cmd run test`: **PASS**（4 test files，23/23 passed：数据库 schema 与外键约束、scrypt 认证与三态权限矩阵、EPUB/TXT/MD/PDF 解析与 XSS/光栅封面白名单、分类防环与撤销后防越权集成测试）
-- `npm.cmd run build`: **PASS**（Next.js 15.5.31 生产构建 0 警告，全部 37 条路由通过）
-- `npm.cmd run test:e2e`: **PASS**（5/5 Playwright 真实 Chromium E2E 套件通过，覆盖管理端全流程、跨用户权限隔离、书库/丛书/书架/笔记，以及四格式在线阅读器含 PDF Canvas 渲染与进度持久化）
+- `npm.cmd run test`: **PASS**（5 test files，26/26 passed：数据库 schema 与外键约束、scrypt 认证与三态权限矩阵、EPUB/TXT/MD/PDF 解析与 XSS/光栅封面/畸形日期容错、分类防环与撤销后防越权集成测试、单本快速元数据解析与本地目录扫描去重批量导入测试）
+- `npm.cmd run build`: **PASS**（Next.js 15.5.31 生产构建 0 警告，全部 41 条路由通过）
+- `npm.cmd run test:e2e`: **PASS**（5/5 Playwright 真实 Chromium E2E 套件通过，覆盖管理端全流程含单本自动解析与本地目录扫描批量导入、跨用户权限隔离、书库/丛书/书架/笔记，以及四格式在线阅读器含 PDF Canvas 渲染与进度持久化）
 - `npm.cmd run db:seed -- --reset`: **PASS**（3 用户、8 分类、2 丛书、8 本四格式演示书、4 书架、2 进度、3 笔记）
-- **Independent Review**: 独立评审子代理首轮检出 3 项 Critical（Markdown XSS、`.svg` 封面上传 XSS、撤销后笔记/书架权限校验缺失），修复并补齐回归测试后复审结论 **PASS**。
+- **真实书库只读实测（`Z:\小说\localStore`）**：扫描 210 本支持格式书籍（约 5.57GB，含 137 PDF / 61 EPUB / 12 TXT）耗时 14.1 秒，208 本正常解析，2 本原文件损坏的 EPUB 安全标出，源文件零修改。
+- **Independent Review**: T1–T7 独立评审检出 3 项 Critical 并修复复审 **PASS**；T8 独立评审结论 **PASS**（0 Critical），并同步收口全部 6 项 Minor 边界改进。
 
 ## [S1] Problem
 需要一套开箱即用、兼顾管理端与读者客户端的电子书阅读与管理系统，解决以下核心诉求：
@@ -110,6 +111,13 @@ source: feat/ebook-system
   - 静态检查与构建：`npm run typecheck` 与 `npm run build`。
   - Playwright 端到端测试：真实启动应用，验证管理端全流程、客户端全流程、跨用户权限隔离（`reader1` 与 `reader2` 看到的书目严格符合授权）、四种格式阅读器与进度/笔记/书架持久化。
 
+### [S2.7] 双模式电子书导入（单本书籍导入 + 本地目录扫描）
+- **单本书籍导入**：管理端「新建书籍 → 单本上传」选择单个 `.epub`/`.txt`/`.pdf`/`.md` 文件后，立即调用 `POST /api/admin/books/parse-preview` 读取书籍自带信息（书名、作者、出版社、出版日期、ISBN、简介与内嵌封面提示）并回填到可编辑表单，管理员可自由修改任意字段后保存；留空字段由服务端兜底提取，并记录 `file_hash` 与 `file_fingerprint` 用于防重。
+- **本地目录扫描（服务端目录路径）**：提供 `POST /api/admin/books/scan-directory` 与 `POST /api/admin/books/import-directory`（仅管理员）。
+  - 输入本地目录路径与递归子目录开关，安全遍历（跳过符号链接、隐藏/系统目录，限制最大深度 5 与单次 500 项），基于 `file_fingerprint`（大小 + 首尾 64KB SHA-256）快速防重、匹配同目录封面并采用轻量 OPF/快速 PDF 解析预览，只读扫描不改动原文件。
+  - 批量导入支持勾选候选书籍、统一设置默认分类、丛书、标签与三态可见性（含勾选授权读者），并支持「按子目录名称自动映射/创建分类」。
+- **本地目录扫描（浏览器文件夹上传）**：管理端「目录扫描 → 扫描本地文件夹上传」支持选择或直接拖拽整个本地文件夹，自动发现 `.epub`/`.txt`/`.pdf`/`.md` 及同目录封面图，预览勾选后经 `POST /api/books/batch-upload` 批量上传入库并跳过重复文件。
+
 ## [S3] Out of Scope
 - 外部对象存储（S3/OSS）与 CDN 分发。
 - 第三方社交登录（OAuth/OIDC）与公开自助注册（首版由管理员创建与管理用户）。
@@ -124,7 +132,9 @@ source: feat/ebook-system
 - [x] T5: 构建管理端完整界面（仪表盘、书籍与按书授权、多级分类树、丛书卷册编排、用户与按用户批量分配权限） — acceptance: 管理员可登录后台完成全部书籍元数据编辑、上传、分类/丛书维护与书/用户双向可见性授权操作 (depends: T4) (covers: S2.5)
 - [x] T6: 构建客户端阅读门户与沉浸式多格式在线阅读器（首页、书库检索筛选、书籍详情、丛书专区、书架管理、笔记中心、EPUB/TXT/MD/PDF 阅读器） — acceptance: 读者登录后仅可见获授权书目，可检索浏览、加入与管理书架、在四类格式阅读器中切换主题字号/目录并持久化阅读进度与书签笔记 (depends: T4) (covers: S2.4, S2.5)
 - [x] T7: 执行全量验证（单元测试、类型检查、生产构建、Playwright 端到端自动化验证含权限隔离与四格式阅读器）并完成独立评审与缺陷修复 — acceptance: 所有测试、构建与 Playwright E2E 全流程通过，无阻塞缺陷 (depends: T5, T6) (covers: S2.1–S2.6)
+- [x] T8: 修复真实 PDF 畸形元数据解析容错，并实现「单本上传 + 目录扫描」（服务端目录扫描与浏览器本地文件夹扫描）双模式导入能力及全量验证 — acceptance: 畸形 PDF 日期上传成功；管理端可完成单本上传、服务端目录扫描预览去重与批量导入、浏览器本地文件夹扫描批量上传，并通过单测与 Playwright E2E 验证 (covers: S2.4, S2.7)
 
 ## Journey log
 - **T1 存储驱动切换（2026-12-19）**：在 Windows + Node 24.14/24.22 环境下，`better-sqlite3`（11.x/13.x）缺少 Node 24 ABI 137 预编译二进制，本机亦无 Visual Studio C++ 工具链用于 `node-gyp` 源码编译。改为直接使用 Node 24 内置 `node:sqlite`（`DatabaseSync`）配合显式 DDL 迁移与类型安全 SQL 仓储层，零原生编译依赖且测试与运行完全稳定。
 - **T7 独立评审安全加固（2026-12-19）**：独立代码评审检出 Markdown 正则清洗 XSS 绕过、`.svg` 封面上传 XSS 及权限撤销后笔记/书架未二次鉴权 3 项 Critical 缺陷；改用 `@xmldom/xmldom` DOM 白名单清洗（含空标签 XML 兼容规范化）、强制光栅封面格式白名单，并在笔记列表/编辑与书架更新/删除补齐 `canUserAccessBookById` 强校验，补齐全套回归测试后复审通过。
+- **T8 真实书库只读实测与性能/兼容性优化（2026-12-20）**：在用户真实多格式书库 `Z:\小说\localStore`（210 本支持格式，约 5.57GB）上进行纯只读实测：改用文件大小+首尾 64KB 快速指纹 `file_fingerprint`、轻量 `parseEpubMetadataOnly`、快速 PDF 结构与 `/ObjStm` 容错提取，并清理 OPF 前导空白，将全库扫描从超时降至 14.1 秒且成功解析 208/210 本（仅 2 本原文件压缩包已损坏），全程不修改源目录。
