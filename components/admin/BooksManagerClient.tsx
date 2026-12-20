@@ -186,6 +186,10 @@ export function BooksManagerClient({
   const [parsingBookFile, setParsingBookFile] = useState<boolean>(false);
   const [parsedMetaNotice, setParsedMetaNotice] = useState<string | null>(null);
   const parsePreviewReqIdRef = useRef<number>(0);
+  const dirtyFieldsForFileRef = useRef<Set<string>>(new Set());
+  const markFieldDirty = (field: string) => {
+    if (bookFile) dirtyFieldsForFileRef.current.add(field);
+  };
   const [readerSearchInForm, setReaderSearchInForm] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
   const [submittingForm, setSubmittingForm] = useState(false);
@@ -370,12 +374,17 @@ export function BooksManagerClient({
   };
 
   const openCreateModal = (mode: "single" | "directory" = "single") => {
+    parsePreviewReqIdRef.current += 1;
+    dirtyFieldsForFileRef.current.clear();
     setEditingBook(null);
     setCreateImportMode(mode);
     setForm(EMPTY_BOOK_FORM);
     setBookFile(null);
     setCoverFile(null);
-    setCoverPreviewUrl(null);
+    if (coverPreviewUrl) {
+      URL.revokeObjectURL(coverPreviewUrl);
+      setCoverPreviewUrl(null);
+    }
     setParsingBookFile(false);
     setParsedMetaNotice(null);
     setReaderSearchInForm("");
@@ -384,6 +393,8 @@ export function BooksManagerClient({
   };
 
   const openEditModal = (book: BookItem) => {
+    parsePreviewReqIdRef.current += 1;
+    dirtyFieldsForFileRef.current.clear();
     setEditingBook(book);
     setForm({
       title: book.title,
@@ -432,6 +443,8 @@ export function BooksManagerClient({
 
   const closeFormModal = () => {
     if (submittingForm) return;
+    parsePreviewReqIdRef.current += 1;
+    setParsingBookFile(false);
     setFormModalOpen(false);
     setEditingBook(null);
     if (coverPreviewUrl) {
@@ -442,14 +455,45 @@ export function BooksManagerClient({
 
   const handleBookFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
+    parsePreviewReqIdRef.current += 1;
+    dirtyFieldsForFileRef.current.clear();
+    setParsingBookFile(false);
     setBookFile(file);
     setParsedMetaNotice(null);
-    if (!file) return;
+    setFormError(null);
 
-    const inferred = inferFormatFromName(file.name);
-    if (inferred) {
-      setForm((prev) => ({ ...prev, format: inferred }));
+    const inferred = file ? inferFormatFromName(file.name) : null;
+
+    // Clear previous book's metadata immediately whenever file changes or is cleared
+    setForm((prev) =>
+      editingBook
+        ? {
+            ...prev,
+            title: "",
+            subtitle: "",
+            author: "",
+            rating: "",
+            publisher: "",
+            publishDate: "",
+            isbn: "",
+            summary: "",
+            format: inferred ?? prev.format,
+          }
+        : {
+            ...EMPTY_BOOK_FORM,
+            format: inferred ?? EMPTY_BOOK_FORM.format,
+          }
+    );
+
+    if (!editingBook) {
+      setCoverFile(null);
+      if (coverPreviewUrl) {
+        URL.revokeObjectURL(coverPreviewUrl);
+        setCoverPreviewUrl(null);
+      }
     }
+
+    if (!file) return;
 
     if (file.size > 50 * 1024 * 1024) {
       setParsedMetaNotice("文件较大，保存时将自动提取书籍自带元信息");
@@ -486,22 +530,32 @@ export function BooksManagerClient({
 
       setForm((prev) => ({
         ...prev,
-        format: data.format ?? prev.format,
-        title: prev.title.trim() ? prev.title : data.title || prev.title,
-        author: prev.author.trim() ? prev.author : data.author || prev.author,
-        publisher: prev.publisher.trim()
+        format: dirtyFieldsForFileRef.current.has("format")
+          ? prev.format
+          : (data.format ?? inferred ?? prev.format),
+        title: dirtyFieldsForFileRef.current.has("title")
+          ? prev.title
+          : (data.title ?? ""),
+        author: dirtyFieldsForFileRef.current.has("author")
+          ? prev.author
+          : (data.author ?? ""),
+        publisher: dirtyFieldsForFileRef.current.has("publisher")
           ? prev.publisher
-          : data.publisher || prev.publisher,
-        publishDate: prev.publishDate.trim()
+          : (data.publisher ?? ""),
+        publishDate: dirtyFieldsForFileRef.current.has("publishDate")
           ? prev.publishDate
-          : data.publishDate || prev.publishDate,
-        isbn: prev.isbn.trim() ? prev.isbn : data.isbn || prev.isbn,
-        summary: prev.summary.trim() ? prev.summary : data.summary || prev.summary,
+          : (data.publishDate ?? ""),
+        isbn: dirtyFieldsForFileRef.current.has("isbn")
+          ? prev.isbn
+          : (data.isbn ?? ""),
+        summary: dirtyFieldsForFileRef.current.has("summary")
+          ? prev.summary
+          : (data.summary ?? ""),
       }));
       setParsedMetaNotice(
         data.hasEmbeddedCover
-          ? "已自动读取书籍自带元信息与内嵌封面，以下字段可自由修改"
-          : "已自动读取书籍自带元信息，以下字段可自由修改"
+          ? "已自动读取新书的自带元信息与内嵌封面，以下字段可自由修改"
+          : "已自动读取新书的自带元信息，以下字段可自由修改"
       );
     } catch {
       if (parsePreviewReqIdRef.current !== reqId) return;
@@ -1356,9 +1410,10 @@ export function BooksManagerClient({
                     type="text"
                     required={Boolean(editingBook)}
                     value={form.title}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, title: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      markFieldDirty("title");
+                      setForm((prev) => ({ ...prev, title: e.target.value }));
+                    }}
                     placeholder="例如：三体"
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
@@ -1394,9 +1449,10 @@ export function BooksManagerClient({
                     id="book-author"
                     type="text"
                     value={form.author}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, author: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      markFieldDirty("author");
+                      setForm((prev) => ({ ...prev, author: e.target.value }));
+                    }}
                     placeholder="例如：刘慈欣"
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
@@ -1417,9 +1473,10 @@ export function BooksManagerClient({
                       max="10"
                       step="0.1"
                       value={form.rating}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, rating: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        markFieldDirty("rating");
+                        setForm((prev) => ({ ...prev, rating: e.target.value }));
+                      }}
                       placeholder="9.5"
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     />
@@ -1434,12 +1491,13 @@ export function BooksManagerClient({
                     <select
                       id="book-format"
                       value={form.format}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        markFieldDirty("format");
                         setForm((prev) => ({
                           ...prev,
                           format: e.target.value as BookFormat,
-                        }))
-                      }
+                        }));
+                      }}
                       className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     >
                       {BOOK_FORMATS.map((fmt) => (
@@ -1462,12 +1520,13 @@ export function BooksManagerClient({
                     id="book-publisher"
                     type="text"
                     value={form.publisher}
-                    onChange={(e) =>
+                    onChange={(e) => {
+                      markFieldDirty("publisher");
                       setForm((prev) => ({
                         ...prev,
                         publisher: e.target.value,
-                      }))
-                    }
+                      }));
+                    }}
                     placeholder="例如：重庆出版社"
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
@@ -1485,12 +1544,13 @@ export function BooksManagerClient({
                       id="book-publish-date"
                       type="date"
                       value={form.publishDate}
-                      onChange={(e) =>
+                      onChange={(e) => {
+                        markFieldDirty("publishDate");
                         setForm((prev) => ({
                           ...prev,
                           publishDate: e.target.value,
-                        }))
-                      }
+                        }));
+                      }}
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     />
                   </div>
@@ -1505,9 +1565,10 @@ export function BooksManagerClient({
                       id="book-isbn"
                       type="text"
                       value={form.isbn}
-                      onChange={(e) =>
-                        setForm((prev) => ({ ...prev, isbn: e.target.value }))
-                      }
+                      onChange={(e) => {
+                        markFieldDirty("isbn");
+                        setForm((prev) => ({ ...prev, isbn: e.target.value }));
+                      }}
                       placeholder="978-7-..."
                       className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                     />
@@ -1634,9 +1695,10 @@ export function BooksManagerClient({
                     id="book-tags"
                     type="text"
                     value={form.tagsInput}
-                    onChange={(e) =>
-                      setForm((prev) => ({ ...prev, tagsInput: e.target.value }))
-                    }
+                    onChange={(e) => {
+                      markFieldDirty("tagsInput");
+                      setForm((prev) => ({ ...prev, tagsInput: e.target.value }));
+                    }}
                     placeholder="例如：科幻, 经典, 雨果奖"
                     className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
@@ -1679,9 +1741,10 @@ export function BooksManagerClient({
                   id="book-summary"
                   rows={3}
                   value={form.summary}
-                  onChange={(e) =>
-                    setForm((prev) => ({ ...prev, summary: e.target.value }))
-                  }
+                  onChange={(e) => {
+                    markFieldDirty("summary");
+                    setForm((prev) => ({ ...prev, summary: e.target.value }));
+                  }}
                   placeholder="书籍内容简介或摘要..."
                   className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />

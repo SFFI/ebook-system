@@ -275,7 +275,7 @@ describe("Ebook format parsers", () => {
       "| 熔断 | 防止雪崩 |",
     ].join("\n");
 
-    const parsed = await parseMarkdownBuffer(Buffer.from(md, "utf8"));
+    const parsed = await parseMarkdownBuffer(Buffer.from(md, "utf8"), "fallback-filename");
     expect(parsed.format).toBe("MD");
     expect(parsed.title).toBe("分布式架构手册");
     expect(parsed.chapters).toHaveLength(1);

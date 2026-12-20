@@ -126,6 +126,35 @@ test.describe.serial("Ebook Reading & Management System E2E", () => {
 
     fs.rmSync(tmpMdPath, { force: true });
 
+    // Single-book import UI test: replacing uploaded file must clear previous book's metadata
+    const tmpReplaceA = path.join(os.tmpdir(), "e2e-book-a.md");
+    const tmpReplaceB = path.join(os.tmpdir(), "第二本书.txt");
+    fs.writeFileSync(tmpReplaceA, "# 第一本书\n\n第一本简介。\n", "utf8");
+    fs.writeFileSync(tmpReplaceB, "第一章 新起点\n第二本书正文。\n", "utf8");
+
+    await page.getByRole("button", { name: "新建书籍" }).click();
+    const replaceDialog = page.getByRole("dialog");
+    await replaceDialog.locator("#book-file-input").setInputFiles(tmpReplaceA);
+    await expect(replaceDialog.locator("#book-title")).toHaveValue("第一本书", {
+      timeout: 15000,
+    });
+    await replaceDialog.locator("#book-author").fill("旧作者");
+    await replaceDialog.locator("#book-publisher").fill("旧出版社");
+    await replaceDialog.locator("#book-isbn").fill("9787000001111");
+
+    // Replace with Book B and verify previous book's metadata is wiped cleanly
+    await replaceDialog.locator("#book-file-input").setInputFiles(tmpReplaceB);
+    await expect(replaceDialog.locator("#book-title")).toHaveValue("第二本书", {
+      timeout: 15000,
+    });
+    await expect(replaceDialog.locator("#book-author")).toHaveValue("");
+    await expect(replaceDialog.locator("#book-publisher")).toHaveValue("");
+    await expect(replaceDialog.locator("#book-isbn")).toHaveValue("");
+    await replaceDialog.getByRole("button", { name: "取消" }).click();
+
+    fs.rmSync(tmpReplaceA, { force: true });
+    fs.rmSync(tmpReplaceB, { force: true });
+
     // Directory scan import UI test (server directory scan + batch ACL)
     const tmpScanDir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-scan-dir-"));
     fs.mkdirSync(path.join(tmpScanDir, "扫描测试分类"), { recursive: true });

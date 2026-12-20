@@ -250,7 +250,7 @@ export function DirectoryImportPanel({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [summary, setSummary] = useState<BatchImportSummary | null>(null);
 
-  async function handleScanServerDirectory() {
+  async function handleScanServerDirectory(options?: { preserveSummary?: boolean }) {
     const trimmed = dirPath.trim();
     if (!trimmed) {
       setErrorMsg("请输入要扫描的服务器目录路径");
@@ -258,7 +258,9 @@ export function DirectoryImportPanel({
     }
 
     setErrorMsg(null);
-    setSummary(null);
+    if (!options?.preserveSummary) {
+      setSummary(null);
+    }
     setScanningServer(true);
     try {
       const res = await fetch("/api/admin/books/scan-directory", {
@@ -332,8 +334,8 @@ export function DirectoryImportPanel({
 
       setSummary(data);
       await onImported();
-      // Re-scan directory state to reflect newly imported duplicates
-      await handleScanServerDirectory();
+      // Re-scan directory state to reflect newly imported duplicates while keeping the result banner visible
+      await handleScanServerDirectory({ preserveSummary: true });
     } catch {
       setErrorMsg("网络请求失败，批量导入未完成");
     } finally {
@@ -580,7 +582,7 @@ export function DirectoryImportPanel({
                   />
                   <button
                     type="button"
-                    onClick={handleScanServerDirectory}
+                    onClick={() => handleScanServerDirectory()}
                     disabled={scanningServer || importing}
                     className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-50"
                   >

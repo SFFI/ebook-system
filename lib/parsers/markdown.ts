@@ -305,7 +305,7 @@ export async function parseMarkdownBuffer(
   const htmlWithIds = injectHeadingIds(sanitizedHtml, headings);
 
   const firstH1 = headings.find((h) => h.level === 1)?.title;
-  const title = fallbackTitle?.trim() || firstH1 || "未命名文档";
+  const title = firstH1 || fallbackTitle?.trim() || "未命名文档";
 
   return {
     format: "MD",
