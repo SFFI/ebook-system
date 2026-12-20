@@ -3,11 +3,17 @@ import { parseEpubBuffer } from "./epub";
 import { parseTxtBuffer } from "./txt";
 import { parseMarkdownBuffer } from "./markdown";
 import { parsePdfBuffer } from "./pdf";
+import { parseMobiBuffer } from "./mobi";
 
 export { parseEpubBuffer, parseEpubMetadataOnly } from "./epub";
 export { parseTxtBuffer } from "./txt";
 export { parseMarkdownBuffer } from "./markdown";
 export { parsePdfBuffer } from "./pdf";
+export {
+  parseMobiBuffer,
+  parseMobiMetadataOnly,
+  inspectMobiFileFast,
+} from "./mobi";
 
 export async function parseEbookBuffer(
   format: BookFormat,
@@ -28,6 +34,8 @@ export async function parseEbookBuffer(
       return parseMarkdownBuffer(buffer, fallbackTitle);
     case "PDF":
       return parsePdfBuffer(buffer, fallbackTitle);
+    case "MOBI":
+      return parseMobiBuffer(buffer, fallbackTitle);
     default:
       throw new Error(`不支持的电子书格式: ${String(format)}`);
   }

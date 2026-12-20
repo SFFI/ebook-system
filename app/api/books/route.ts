@@ -140,7 +140,7 @@ export async function POST(request: Request) {
   const fileEntry = formData.get("file");
   if (!(fileEntry instanceof File) || fileEntry.size === 0) {
     return NextResponse.json(
-      { error: "请上传电子书文件（支持 EPUB、TXT、PDF、MD）" },
+      { error: "请上传电子书文件（支持 EPUB、TXT、PDF、MD、MOBI）" },
       { status: 400 }
     );
   }
@@ -155,7 +155,7 @@ export async function POST(request: Request) {
 
   if (!inferredFormat) {
     return NextResponse.json(
-      { error: "不支持的电子书格式，请上传 .epub、.txt、.pdf 或 .md 文件" },
+      { error: "不支持的电子书格式，请上传 .epub、.txt、.pdf、.md 或 .mobi 文件" },
       { status: 400 }
     );
   }

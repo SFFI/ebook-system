@@ -3,6 +3,80 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
+function buildE2eMobiBuffer(
+  fullName: string,
+  author: string,
+  publisher: string,
+  html: string
+): Buffer {
+  const fullNameBuf = Buffer.from(fullName, "utf8");
+  const exthItems = [
+    { type: 100, val: author },
+    { type: 101, val: publisher },
+    { type: 104, val: "9787000099999" },
+    { type: 201, val: 0 }, // cover at firstImageIndex + 0
+  ];
+  const exthRecs = exthItems.map((item) => {
+    const data =
+      typeof item.val === "number"
+        ? (() => {
+            const b = Buffer.alloc(4);
+            b.writeUInt32BE(item.val, 0);
+            return b;
+          })()
+        : Buffer.from(item.val, "utf8");
+    const b = Buffer.alloc(8 + data.length);
+    b.writeUInt32BE(item.type, 0);
+    b.writeUInt32BE(8 + data.length, 4);
+    data.copy(b, 8);
+    return b;
+  });
+  const exthPayload = Buffer.concat(exthRecs);
+  const exthHeader = Buffer.alloc(12 + exthPayload.length);
+  exthHeader.write("EXTH", 0, "ascii");
+  exthHeader.writeUInt32BE(12 + exthPayload.length, 4);
+  exthHeader.writeUInt32BE(exthRecs.length, 8);
+  exthPayload.copy(exthHeader, 12);
+
+  const mobiLen = 232;
+  const mobiHeader = Buffer.alloc(mobiLen);
+  mobiHeader.write("MOBI", 0, "ascii");
+  mobiHeader.writeUInt32BE(mobiLen, 4);
+  mobiHeader.writeUInt32BE(2, 8);
+  mobiHeader.writeUInt32BE(65001, 12);
+  mobiHeader.writeUInt32BE(6, 16);
+  mobiHeader.writeUInt32BE(16 + mobiLen + exthHeader.length, 0x44);
+  mobiHeader.writeUInt32BE(fullNameBuf.length, 0x48);
+  mobiHeader.writeUInt32BE(0x40, 0x70);
+  mobiHeader.writeUInt32BE(0xffffffff, 0x6c);
+  mobiHeader.writeUInt32BE(2, 0x5c); // firstImageIndex = record 2
+
+  const htmlBuf = Buffer.from(html, "utf8");
+  const r0 = Buffer.concat([Buffer.alloc(16), mobiHeader, exthHeader, fullNameBuf]);
+  r0.writeUInt16BE(1, 0);
+  r0.writeUInt32BE(htmlBuf.length, 4);
+  r0.writeUInt16BE(1, 8);
+  r0.writeUInt16BE(0, 12);
+
+  const tinyPng = Buffer.from(
+    "89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de0000000c4944415408d763f8cfc000000301010018dd8db00000000049454e44ae426082",
+    "hex"
+  );
+
+  const records = [r0, htmlBuf, tinyPng];
+  const palm = Buffer.alloc(78);
+  palm.write("E2EMobi", 0, "ascii");
+  palm.write("BOOKMOBI", 60, "ascii");
+  palm.writeUInt16BE(records.length, 76);
+  const offsets = Buffer.alloc(records.length * 8);
+  let cursor = 78 + offsets.length;
+  for (let i = 0; i < records.length; i++) {
+    offsets.writeUInt32BE(cursor, i * 8);
+    cursor += records[i].length;
+  }
+  return Buffer.concat([palm, offsets, ...records]);
+}
+
 async function loginAs(page: Page, username: string, password: string) {
   await page.goto("/login");
   await page.locator('input[name="username"]').fill(username);
@@ -150,10 +224,43 @@ test.describe.serial("Ebook Reading & Management System E2E", () => {
     await expect(replaceDialog.locator("#book-author")).toHaveValue("");
     await expect(replaceDialog.locator("#book-publisher")).toHaveValue("");
     await expect(replaceDialog.locator("#book-isbn")).toHaveValue("");
-    await replaceDialog.getByRole("button", { name: "取消" }).click();
+
+    // Replace with a real MOBI file and verify embedded EXTH metadata & cover are parsed and saved
+    const tmpMobiPath = path.join(os.tmpdir(), "e2e-sample-book.mobi");
+    fs.writeFileSync(
+      tmpMobiPath,
+      buildE2eMobiBuffer(
+        "星海孤航：MOBI典藏版",
+        "顾星河",
+        "远航出版社",
+        "<html><body><h1>第一章 信号</h1><p>深空监测站捕获到一段神秘脉冲。</p><mbp:pagebreak/><h2>第二章 回声</h2><p>舰队驶向未知星域。</p></body></html>"
+      )
+    );
+    await replaceDialog.locator("#book-file-input").setInputFiles(tmpMobiPath);
+    await expect(replaceDialog.locator("#book-title")).toHaveValue(
+      "星海孤航：MOBI典藏版",
+      { timeout: 15000 }
+    );
+    await expect(replaceDialog.locator("#book-author")).toHaveValue("顾星河");
+    await expect(replaceDialog.locator("#book-publisher")).toHaveValue("远航出版社");
+    await expect(replaceDialog.locator("#book-isbn")).toHaveValue("9787000099999");
+    await replaceDialog.getByRole("button", { name: "保存书籍" }).click();
+    await expect(replaceDialog).toHaveCount(0, { timeout: 15000 });
+    const mobiRow = page.locator("tbody tr", { hasText: "星海孤航：MOBI典藏版" });
+    await expect(mobiRow).toBeVisible({ timeout: 15000 });
+    await expect(mobiRow.getByText("MOBI", { exact: true })).toBeVisible();
+
+    // Open newly uploaded MOBI book in online reader and verify chapters render cleanly
+    await mobiRow.getByRole("link", { name: "阅读" }).click();
+    await expect(page).toHaveURL(/\/read\/\d+$/);
+    await expect(page.locator(".ebook-prose")).toContainText("深空监测站捕获到一段神秘脉冲");
+    await page.getByRole("button", { name: "下一章" }).first().click();
+    await expect(page.locator(".ebook-prose")).toContainText("舰队驶向未知星域");
+    await page.goto("/admin/books");
 
     fs.rmSync(tmpReplaceA, { force: true });
     fs.rmSync(tmpReplaceB, { force: true });
+    fs.rmSync(tmpMobiPath, { force: true });
 
     // Directory scan import UI test (server directory scan + batch ACL)
     const tmpScanDir = fs.mkdtempSync(path.join(os.tmpdir(), "e2e-scan-dir-"));
@@ -263,10 +370,13 @@ test.describe.serial("Ebook Reading & Management System E2E", () => {
 
     const firstCoverImg = page.locator("main img").first();
     await expect(firstCoverImg).toBeVisible();
-    const naturalWidth = await firstCoverImg.evaluate(
-      (el) => (el as HTMLImageElement).naturalWidth
-    );
-    expect(naturalWidth).toBeGreaterThan(0);
+    await expect
+      .poll(
+        async () =>
+          firstCoverImg.evaluate((el) => (el as HTMLImageElement).naturalWidth),
+        { timeout: 10000 }
+      )
+      .toBeGreaterThan(0);
 
     // Search filter
     await page.getByPlaceholder(/搜索书名/).fill("三体");

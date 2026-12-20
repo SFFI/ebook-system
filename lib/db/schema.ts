@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS books (
   publisher TEXT,
   publish_date TEXT,
   isbn TEXT,
-  format TEXT NOT NULL CHECK (format IN ('EPUB', 'TXT', 'PDF', 'MD')),
+  format TEXT NOT NULL CHECK (format IN ('EPUB', 'TXT', 'PDF', 'MD', 'MOBI')),
   read_status TEXT NOT NULL DEFAULT 'UNREAD' CHECK (read_status IN ('UNREAD', 'READING', 'READ', 'SHELVED')),
   tags_json TEXT NOT NULL DEFAULT '[]',
   category_id INTEGER,

@@ -86,7 +86,7 @@ export default async function HomePage() {
                 欢迎回来，{publicUser.displayName}
               </h1>
               <p className="mt-2 text-sm leading-relaxed text-slate-300">
-                墨卷书阁为您精选收录 EPUB、TXT、PDF 与 Markdown 电子书。所有书目均已按您的账号权限严格隔离，随时畅享纯净排版与自动续读体验。
+                墨卷书阁为您精选收录 EPUB、TXT、PDF、Markdown 与 MOBI 电子书。所有书目均已按您的账号权限严格隔离，随时畅享纯净排版与自动续读体验。
               </p>
             </div>
 

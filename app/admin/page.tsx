@@ -33,6 +33,7 @@ const FORMAT_BAR_COLORS: Record<string, string> = {
   TXT: "bg-emerald-600",
   PDF: "bg-rose-500",
   MD: "bg-sky-600",
+  MOBI: "bg-amber-600",
 };
 
 const VISIBILITY_BAR_COLORS: Record<string, string> = {
@@ -241,7 +242,7 @@ export default async function AdminDashboardPage() {
                 电子书格式分布
               </h3>
               <p className="text-xs text-slate-500">
-                支持 EPUB、TXT、PDF、Markdown 四格式原生在线阅读
+                支持 EPUB、TXT、PDF、Markdown、MOBI 多格式原生在线阅读
               </p>
             </div>
             <BookMarked className="h-5 w-5 text-slate-400" />

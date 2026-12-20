@@ -49,6 +49,78 @@ export function getDb(dbPath?: string): DatabaseSync {
   return db;
 }
 
+function migrateBooksFormatConstraintIfNeeded(db: DatabaseSync): void {
+  const row = db
+    .prepare(
+      "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'books'"
+    )
+    .get() as { sql: string | null } | undefined;
+
+  if (!row?.sql || row.sql.includes("'MOBI'")) {
+    return;
+  }
+
+  // Rebuild books table to widen CHECK(format IN (...)) for existing SQLite databases
+  db.exec("PRAGMA foreign_keys = OFF;");
+  try {
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      db.exec(`
+        CREATE TABLE books__mobi_migrated (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          subtitle TEXT,
+          author TEXT NOT NULL,
+          rating REAL,
+          publisher TEXT,
+          publish_date TEXT,
+          isbn TEXT,
+          format TEXT NOT NULL CHECK (format IN ('EPUB', 'TXT', 'PDF', 'MD', 'MOBI')),
+          read_status TEXT NOT NULL DEFAULT 'UNREAD' CHECK (read_status IN ('UNREAD', 'READING', 'READ', 'SHELVED')),
+          tags_json TEXT NOT NULL DEFAULT '[]',
+          category_id INTEGER,
+          series_id INTEGER,
+          series_order INTEGER,
+          summary TEXT,
+          file_path TEXT NOT NULL,
+          file_size INTEGER NOT NULL DEFAULT 0,
+          file_hash TEXT,
+          file_fingerprint TEXT,
+          cover_path TEXT,
+          cover_source TEXT NOT NULL DEFAULT 'GENERATED' CHECK (cover_source IN ('UPLOAD', 'EPUB', 'GENERATED')),
+          visibility TEXT NOT NULL DEFAULT 'PUBLIC' CHECK (visibility IN ('PUBLIC', 'RESTRICTED', 'PRIVATE')),
+          uploaded_by INTEGER,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL,
+          FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE SET NULL,
+          FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
+        );
+        INSERT INTO books__mobi_migrated (
+          id, title, subtitle, author, rating, publisher, publish_date, isbn,
+          format, read_status, tags_json, category_id, series_id, series_order,
+          summary, file_path, file_size, file_hash, file_fingerprint, cover_path,
+          cover_source, visibility, uploaded_by, created_at, updated_at
+        )
+        SELECT
+          id, title, subtitle, author, rating, publisher, publish_date, isbn,
+          format, read_status, tags_json, category_id, series_id, series_order,
+          summary, file_path, file_size, file_hash, file_fingerprint, cover_path,
+          cover_source, visibility, uploaded_by, created_at, updated_at
+        FROM books;
+        DROP TABLE books;
+        ALTER TABLE books__mobi_migrated RENAME TO books;
+      `);
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
+  } finally {
+    db.exec("PRAGMA foreign_keys = ON;");
+  }
+}
+
 export function initSchema(db: DatabaseSync): void {
   db.exec(SCHEMA_SQL);
   const bookCols = db
@@ -61,6 +133,11 @@ export function initSchema(db: DatabaseSync): void {
   if (!colNames.has("file_fingerprint")) {
     db.exec("ALTER TABLE books ADD COLUMN file_fingerprint TEXT");
   }
+  migrateBooksFormatConstraintIfNeeded(db);
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_category_id ON books(category_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_series_id ON books(series_id)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_visibility ON books(visibility)");
+  db.exec("CREATE INDEX IF NOT EXISTS idx_books_format ON books(format)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_file_hash ON books(file_hash)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_file_fingerprint ON books(file_fingerprint)");
 }

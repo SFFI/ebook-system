@@ -9,6 +9,8 @@ const MIME_BY_EXT: Record<string, string> = {
   md: "text/markdown; charset=utf-8",
   markdown: "text/markdown; charset=utf-8",
   pdf: "application/pdf",
+  mobi: "application/x-mobipocket-ebook",
+  prc: "application/x-mobipocket-ebook",
   jpg: "image/jpeg",
   jpeg: "image/jpeg",
   png: "image/png",
@@ -31,6 +33,7 @@ export function inferFormatFromFilename(filename: string): BookFormat | null {
   if (ext === "txt") return "TXT";
   if (ext === "pdf") return "PDF";
   if (ext === "md" || ext === "markdown") return "MD";
+  if (ext === "mobi" || ext === "prc") return "MOBI";
   return null;
 }
 
@@ -39,6 +42,13 @@ export function inferFormatFromMime(mimeType: string): BookFormat | null {
   if (normalized.includes("epub")) return "EPUB";
   if (normalized.includes("pdf")) return "PDF";
   if (normalized.includes("markdown")) return "MD";
+  if (
+    normalized.includes("mobipocket") ||
+    normalized.includes("amazon.ebook") ||
+    normalized.includes("x-mobi")
+  ) {
+    return "MOBI";
+  }
   if (normalized.includes("text/plain")) return "TXT";
   return null;
 }

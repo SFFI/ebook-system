@@ -540,6 +540,7 @@ export function getAdminDashboardStats(db?: DatabaseSync) {
     TXT: 0,
     PDF: 0,
     MD: 0,
+    MOBI: 0,
   };
   for (const r of formatRows) {
     if (r.format in formatCounts) {

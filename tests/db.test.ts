@@ -2,7 +2,8 @@ import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { getDb, resetDbForPath, withTransaction } from "@/lib/db";
+import { getDb, initSchema, resetDbForPath, withTransaction } from "@/lib/db";
+import { DatabaseSync } from "node:sqlite";
 
 describe("SQLite schema & core constraints", () => {
   let tmpDir: string;
@@ -92,5 +93,93 @@ describe("SQLite schema & core constraints", () => {
       cnt: number;
     };
     expect(count.cnt).toBe(0);
+  });
+
+  it("migrates legacy books CHECK constraint to allow MOBI format without losing existing books", () => {
+    const legacyPath = path.join(tmpDir, "legacy.db");
+    const legacyDb = new DatabaseSync(legacyPath);
+    legacyDb.exec(`
+      CREATE TABLE users (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        username TEXT NOT NULL UNIQUE,
+        display_name TEXT NOT NULL,
+        email TEXT,
+        password_hash TEXT NOT NULL,
+        role TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'ACTIVE',
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE categories (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        parent_id INTEGER,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        description TEXT,
+        created_at TEXT NOT NULL
+      );
+      CREATE TABLE series (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        slug TEXT NOT NULL UNIQUE,
+        description TEXT,
+        cover_path TEXT,
+        publisher TEXT,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+      CREATE TABLE books (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        subtitle TEXT,
+        author TEXT NOT NULL,
+        rating REAL,
+        publisher TEXT,
+        publish_date TEXT,
+        isbn TEXT,
+        format TEXT NOT NULL CHECK (format IN ('EPUB', 'TXT', 'PDF', 'MD')),
+        read_status TEXT NOT NULL DEFAULT 'UNREAD',
+        tags_json TEXT NOT NULL DEFAULT '[]',
+        category_id INTEGER,
+        series_id INTEGER,
+        series_order INTEGER,
+        summary TEXT,
+        file_path TEXT NOT NULL,
+        file_size INTEGER NOT NULL DEFAULT 0,
+        cover_path TEXT,
+        cover_source TEXT NOT NULL DEFAULT 'GENERATED',
+        visibility TEXT NOT NULL DEFAULT 'PUBLIC',
+        uploaded_by INTEGER,
+        created_at TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      );
+    `);
+    const ts = new Date().toISOString();
+    legacyDb
+      .prepare(
+        `INSERT INTO books (title, author, format, file_path, visibility, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run("旧书保留", "作者甲", "EPUB", "old.epub", "PUBLIC", ts, ts);
+
+    // Running initSchema should rebuild the books table while preserving old rows
+    initSchema(legacyDb);
+
+    legacyDb
+      .prepare(
+        `INSERT INTO books (title, author, format, file_path, visibility, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .run("新 MOBI 书", "作者乙", "MOBI", "new.mobi", "PUBLIC", ts, ts);
+
+    const rows = legacyDb
+      .prepare("SELECT title, format FROM books ORDER BY id ASC")
+      .all() as { title: string; format: string }[];
+    expect(rows).toEqual([
+      { title: "旧书保留", format: "EPUB" },
+      { title: "新 MOBI 书", format: "MOBI" },
+    ]);
+    legacyDb.close();
   });
 });

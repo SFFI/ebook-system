@@ -355,7 +355,7 @@ export function EbookReaderClient({
       return () => clearTimeout(timer);
     }
 
-    if (book.format === "EPUB" || book.format === "TXT") {
+    if (book.format === "EPUB" || book.format === "TXT" || book.format === "MOBI") {
       if (urlTarget.ch !== null) {
         const clamped = Math.min(totalChapters - 1, Math.max(0, urlTarget.ch));
         setCurrentChapterIndex(clamped);
@@ -496,7 +496,11 @@ export function EbookReaderClient({
           setCurrentPdfPage(next);
           setPdfJumpTarget({ page: next, nonce: Date.now() });
         }
-      } else if (book.format === "EPUB" || book.format === "TXT") {
+      } else if (
+        book.format === "EPUB" ||
+        book.format === "TXT" ||
+        book.format === "MOBI"
+      ) {
         if (e.key === "ArrowLeft") {
           jumpToChapter(currentChapterIndexRef.current - 1);
         } else if (e.key === "ArrowRight") {

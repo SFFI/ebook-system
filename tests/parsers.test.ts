@@ -6,8 +6,11 @@ import {
   parseTxtBuffer,
   parseMarkdownBuffer,
   parsePdfBuffer,
+  parseMobiBuffer,
+  parseMobiMetadataOnly,
   parseEbookBuffer,
 } from "../lib/parsers";
+import { inspectMobiFileFast, parseEpubMetadataOnly } from "../lib/parsers";
 import { validateRasterCoverFile } from "../lib/storage";
 
 // Minimal valid 1x1 PNG for EPUB cover tests
@@ -166,6 +169,112 @@ async function buildTestPdf(): Promise<Buffer> {
   doc.addPage([595.28, 841.89]);
   doc.addPage([595.28, 841.89]);
   return Buffer.from(await doc.save());
+}
+
+function compressPalmDocLiteral(buf: Buffer): Buffer {
+  const chunks: Buffer[] = [];
+  let i = 0;
+  while (i < buf.length) {
+    const b = buf[i];
+    if (b === 0 || (b >= 9 && b <= 0x7f)) {
+      chunks.push(Buffer.from([b]));
+      i++;
+    } else {
+      const runLen = Math.min(8, buf.length - i);
+      const slice: number[] = [runLen];
+      for (let k = 0; k < runLen; k++) {
+        slice.push(buf[i + k]);
+      }
+      chunks.push(Buffer.from(slice));
+      i += runLen;
+    }
+  }
+  return Buffer.concat(chunks);
+}
+void compressPalmDocLiteral;
+
+export function buildSampleMobi(opts: {
+  fullName: string;
+  exth: Array<{ type: number; value: string | number }>;
+  coverImage: Buffer | null;
+  html: string;
+  encryptionType: number;
+  compression?: 1 | 2;
+  rawCompressedText?: Buffer;
+}): Buffer {
+  const fullNameBuf = Buffer.from(opts.fullName, "utf8");
+  const exthRecords: Buffer[] = [];
+  for (const item of opts.exth) {
+    const dataBuf =
+      typeof item.value === "number"
+        ? (() => {
+            const b = Buffer.alloc(4);
+            b.writeUInt32BE(item.value, 0);
+            return b;
+          })()
+        : Buffer.from(item.value, "utf8");
+    const rec = Buffer.alloc(8 + dataBuf.length);
+    rec.writeUInt32BE(item.type, 0);
+    rec.writeUInt32BE(8 + dataBuf.length, 4);
+    dataBuf.copy(rec, 8);
+    exthRecords.push(rec);
+  }
+  const exthPayload = Buffer.concat(exthRecords);
+  const exthHeader = Buffer.alloc(12 + exthPayload.length);
+  exthHeader.write("EXTH", 0, "ascii");
+  exthHeader.writeUInt32BE(12 + exthPayload.length, 4);
+  exthHeader.writeUInt32BE(exthRecords.length, 8);
+  exthPayload.copy(exthHeader, 12);
+
+  const mobiHeaderLen = 232;
+  const mobiHeader = Buffer.alloc(mobiHeaderLen);
+  mobiHeader.write("MOBI", 0, "ascii");
+  mobiHeader.writeUInt32BE(mobiHeaderLen, 4);
+  mobiHeader.writeUInt32BE(2, 8); // Mobipocket book
+  mobiHeader.writeUInt32BE(65001, 12); // UTF-8
+  mobiHeader.writeUInt32BE(6, 16); // version
+  const fullNameOff = 16 + mobiHeaderLen + exthHeader.length;
+  mobiHeader.writeUInt32BE(fullNameOff, 0x44);
+  mobiHeader.writeUInt32BE(fullNameBuf.length, 0x48);
+  const exthFlags = 0x40;
+  mobiHeader.writeUInt32BE(exthFlags, 0x70);
+
+  const rawHtmlBuf = Buffer.from(opts.html, "utf8");
+  const textRecordPayload = opts.rawCompressedText ?? rawHtmlBuf;
+  const compressionMode = opts.compression ?? 1;
+
+  const palmDocHeader = Buffer.alloc(16);
+  palmDocHeader.writeUInt16BE(compressionMode, 0);
+  palmDocHeader.writeUInt32BE(rawHtmlBuf.length, 4);
+  palmDocHeader.writeUInt16BE(1, 8); // 1 text record
+  palmDocHeader.writeUInt16BE(4096, 10);
+  palmDocHeader.writeUInt16BE(opts.encryptionType, 12);
+
+  const coverRecordIdx = opts.coverImage ? 2 : 0xffffffff;
+  mobiHeader.writeUInt32BE(coverRecordIdx, 0x5c);
+
+  const records: Buffer[] = [
+    Buffer.concat([palmDocHeader, mobiHeader, exthHeader, fullNameBuf]),
+    textRecordPayload,
+  ];
+
+  if (opts.coverImage) {
+    records.push(opts.coverImage);
+  }
+
+  const palmHeader = Buffer.alloc(78);
+  palmHeader.write("SampleMobiBook", 0, "ascii");
+  palmHeader.write("BOOKMOBI", 60, "ascii");
+  palmHeader.writeUInt16BE(records.length, 76);
+
+  const offsetTable = Buffer.alloc(records.length * 8);
+  let cursor = 78 + offsetTable.length;
+  for (let i = 0; i < records.length; i++) {
+    offsetTable.writeUInt32BE(cursor, i * 8);
+    cursor += records[i].length;
+  }
+
+  return Buffer.concat([palmHeader, offsetTable, ...records]);
 }
 
 describe("Ebook format parsers", () => {
@@ -354,6 +463,91 @@ describe("Ebook format parsers", () => {
     const pdfRes = await parseEbookBuffer("PDF", pdfBuf, "pdf-title");
     expect(pdfRes.format).toBe("PDF");
     expect(pdfRes.totalPages).toBe(3);
+  });
+
+  it("parses MOBI PalmDOC books (EXTH metadata, cover, inline image, pagebreak chapters, XSS sanitization, and DRM guard)", async () => {
+    const mobiBuf = buildSampleMobi({
+      fullName: "星海孤航：远岸档案",
+      exth: [
+        { type: 100, value: "顾星河" },
+        { type: 101, value: "星海出版社" },
+        { type: 103, value: "一部用于测试的 MOBI 电子书" },
+        { type: 104, value: "9787544795128" },
+        { type: 106, value: "2023-04-10T00:00:00+00:00" },
+        { type: 201, value: 0 }, // cover offset 0 from firstImageIndex
+      ],
+      coverImage: TINY_PNG,
+      html: [
+        "<html><body>",
+        "<h1>第一章 启航</h1><p>深空舰队起锚。<script>alert(1)</script></p>",
+        '<p><img recindex="00001" alt="封面" /></p>',
+        "<mbp:pagebreak/>",
+        '<h2>第二章 跃迁</h2><p onclick="bad()">曲率引擎点火。</p>',
+        "</body></html>",
+      ].join(""),
+      encryptionType: 0,
+    });
+
+    const preview = parseMobiMetadataOnly(mobiBuf);
+    expect(preview.isDrmProtected).toBe(false);
+    expect(preview.hasEmbeddedCover).toBe(true);
+    expect(preview.metadata.title).toBe("星海孤航：远岸档案");
+    expect(preview.metadata.author).toBe("顾星河");
+    expect(preview.metadata.publisher).toBe("星海出版社");
+    expect(preview.metadata.publishDate).toBe("2023-04-10");
+    expect(preview.metadata.isbn).toBe("9787544795128");
+    expect(preview.metadata.coverBuffer?.equals(TINY_PNG)).toBe(true);
+
+    const full = await parseMobiBuffer(mobiBuf, "fallback");
+    expect(full.format).toBe("MOBI");
+    expect(full.title).toBe("星海孤航：远岸档案");
+    expect(full.author).toBe("顾星河");
+    expect(full.chapters).toHaveLength(2);
+    expect(full.toc.map((t) => t.title)).toEqual(["第一章 启航", "第二章 跃迁"]);
+    expect(full.chapters[0].html).toContain("data:image/png;base64,");
+    expect(full.chapters[0].html).not.toContain("<script");
+    expect(full.chapters[1].html).not.toContain("onclick");
+    expect(full.chapters[1].text).toContain("曲率引擎点火");
+
+    // Verify PalmDOC LZ77 decompression (0xC0..0xFF space+char and 2-byte LZ77 back-reference)
+    // Plaintext: "<p>Hello Hello!</p>" (16 bytes: "<p>" + "Hello" + " Hello" via 0xC0|'H' + "ello" + "!" + "</p>")
+    const lz77Payload = Buffer.concat([
+      Buffer.from("<p>Hel", "ascii"),
+      Buffer.from([
+        0xc0 | "H".charCodeAt(0), // 0xC8 -> " H"
+        "e".charCodeAt(0),
+        "l".charCodeAt(0),
+        "l".charCodeAt(0),
+        "o".charCodeAt(0),
+        "!".charCodeAt(0),
+      ]),
+      Buffer.from("</p>", "ascii"),
+    ]);
+    const lz77Mobi = buildSampleMobi({
+      fullName: "PalmDOC LZ77 测试",
+      exth: [],
+      coverImage: null,
+      html: "<p>Hello Hello!</p>",
+      rawCompressedText: lz77Payload,
+      compression: 2,
+      encryptionType: 0,
+    });
+    const lzFull = await parseMobiBuffer(lz77Mobi);
+    expect(lzFull.chapters[0].text).toBe("Hel Hello!");
+
+    const dispatched = await parseEbookBuffer("MOBI", mobiBuf, "fallback");
+    expect(dispatched.format).toBe("MOBI");
+    expect(dispatched.chapters).toHaveLength(2);
+
+    // DRM-protected MOBI must throw a clear error
+    const drmBuf = buildSampleMobi({
+      fullName: "加密书",
+      exth: [],
+      coverImage: null,
+      html: "<p>secret</p>",
+      encryptionType: 2,
+    });
+    await expect(parseMobiBuffer(drmBuf)).rejects.toThrow(/DRM/);
   });
 
   it("strips Markdown XSS payloads via strict DOM allowlist sanitizer", async () => {

@@ -71,6 +71,7 @@ function inferFormatFromName(filename: string): BookFormat | null {
   if (lower.endsWith(".txt")) return "TXT";
   if (lower.endsWith(".pdf")) return "PDF";
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "MD";
+  if (lower.endsWith(".mobi") || lower.endsWith(".prc")) return "MOBI";
   return null;
 }
 
@@ -186,9 +187,10 @@ export function BooksManagerClient({
   const [parsingBookFile, setParsingBookFile] = useState<boolean>(false);
   const [parsedMetaNotice, setParsedMetaNotice] = useState<string | null>(null);
   const parsePreviewReqIdRef = useRef<number>(0);
+  const activeBookFileRef = useRef<File | null>(null);
   const dirtyFieldsForFileRef = useRef<Set<string>>(new Set());
   const markFieldDirty = (field: string) => {
-    if (bookFile) dirtyFieldsForFileRef.current.add(field);
+    if (activeBookFileRef.current) dirtyFieldsForFileRef.current.add(field);
   };
   const [readerSearchInForm, setReaderSearchInForm] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
@@ -375,6 +377,7 @@ export function BooksManagerClient({
 
   const openCreateModal = (mode: "single" | "directory" = "single") => {
     parsePreviewReqIdRef.current += 1;
+    activeBookFileRef.current = null;
     dirtyFieldsForFileRef.current.clear();
     setEditingBook(null);
     setCreateImportMode(mode);
@@ -394,6 +397,7 @@ export function BooksManagerClient({
 
   const openEditModal = (book: BookItem) => {
     parsePreviewReqIdRef.current += 1;
+    activeBookFileRef.current = null;
     dirtyFieldsForFileRef.current.clear();
     setEditingBook(book);
     setForm({
@@ -444,6 +448,8 @@ export function BooksManagerClient({
   const closeFormModal = () => {
     if (submittingForm) return;
     parsePreviewReqIdRef.current += 1;
+    activeBookFileRef.current = null;
+    dirtyFieldsForFileRef.current.clear();
     setParsingBookFile(false);
     setFormModalOpen(false);
     setEditingBook(null);
@@ -456,6 +462,7 @@ export function BooksManagerClient({
   const handleBookFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] ?? null;
     parsePreviewReqIdRef.current += 1;
+    activeBookFileRef.current = file;
     dirtyFieldsForFileRef.current.clear();
     setParsingBookFile(false);
     setBookFile(file);
@@ -1241,7 +1248,7 @@ export function BooksManagerClient({
                 <p className="text-xs text-slate-500">
                   {editingBook
                     ? "支持修改元数据、替换电子书文件或封面以及调整三态可见性"
-                    : "上传 EPUB / TXT / PDF / MD 电子书，留空元数据可自动提取 EPUB 内嵌信息"}
+                    : "上传 EPUB / TXT / PDF / MD / MOBI 电子书，留空元数据可自动提取书籍内嵌信息"}
                 </p>
               </div>
               <button
@@ -1327,7 +1334,7 @@ export function BooksManagerClient({
                     <input
                       id="book-file-input"
                       type="file"
-                      accept=".epub,.txt,.pdf,.md"
+                      accept=".epub,.txt,.pdf,.md,.mobi,.prc"
                       onChange={handleBookFileChange}
                       className="block w-full rounded-lg border border-slate-200 bg-white text-xs text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
                     />

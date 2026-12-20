@@ -29,6 +29,7 @@ const FORMAT_BADGE_STYLES: Record<BookItem["format"], string> = {
   TXT: "bg-slate-700/90 text-white",
   PDF: "bg-rose-600/90 text-white",
   MD: "bg-emerald-600/90 text-white",
+  MOBI: "bg-amber-600/90 text-white",
 };
 
 export function BookCard({ book, onShelfChange }: BookCardProps) {

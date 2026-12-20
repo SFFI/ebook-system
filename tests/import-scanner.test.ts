@@ -12,7 +12,11 @@ import {
   importUploadedBookBatch,
   scanLocalDirectory,
 } from "../lib/import-scanner";
-import { parseEpubMetadataOnly } from "../lib/parsers/epub";
+import {
+  parseEpubMetadataOnly,
+  parseMobiBuffer,
+  parseMobiMetadataOnly,
+} from "../lib/parsers";
 import { listCategoriesForUser } from "../lib/categories";
 import { listSeriesForUser } from "../lib/series";
 import type { UserRecord } from "../lib/types";
@@ -58,6 +62,63 @@ async function buildSampleEpub(title: string, author: string, isbn: string): Pro
     `<?xml version="1.0" encoding="UTF-8"?><html xmlns="http://www.w3.org/1999/xhtml"><body><h1>第一章</h1><p>测试正文。</p></body></html>`
   );
   return zip.generateAsync({ type: "nodebuffer" });
+}
+
+function buildMinimalTestMobi(
+  fullName: string,
+  author: string,
+  publisher: string,
+  isbn: string,
+  html: string
+): Buffer {
+  const fullNameBuf = Buffer.from(fullName, "utf8");
+  const exthList: Array<{ type: number; val: string }> = [
+    { type: 100, val: author },
+    { type: 101, val: publisher },
+    { type: 104, val: isbn },
+  ];
+  const exthRecs = exthList.map((e) => {
+    const v = Buffer.from(e.val, "utf8");
+    const b = Buffer.alloc(8 + v.length);
+    b.writeUInt32BE(e.type, 0);
+    b.writeUInt32BE(8 + v.length, 4);
+    v.copy(b, 8);
+    return b;
+  });
+  const exthPayload = Buffer.concat(exthRecs);
+  const exthHeader = Buffer.alloc(12 + exthPayload.length);
+  exthHeader.write("EXTH", 0, "ascii");
+  exthHeader.writeUInt32BE(12 + exthPayload.length, 4);
+  exthHeader.writeUInt32BE(exthRecs.length, 8);
+  exthPayload.copy(exthHeader, 12);
+
+  const mobiLen = 232;
+  const mobiHeader = Buffer.alloc(mobiLen);
+  mobiHeader.write("MOBI", 0, "ascii");
+  mobiHeader.writeUInt32BE(mobiLen, 4);
+  mobiHeader.writeUInt32BE(2, 8);
+  mobiHeader.writeUInt32BE(65001, 12);
+  mobiHeader.writeUInt32BE(6, 16);
+  mobiHeader.writeUInt32BE(16 + mobiLen + exthHeader.length, 0x44);
+  mobiHeader.writeUInt32BE(fullNameBuf.length, 0x48);
+  mobiHeader.writeUInt32BE(0x40, 0x70);
+  mobiHeader.writeUInt32BE(0xffffffff, 0x5c);
+
+  const htmlBuf = Buffer.from(html, "utf8");
+  const r0 = Buffer.concat([Buffer.alloc(16), mobiHeader, exthHeader, fullNameBuf]);
+  r0.writeUInt16BE(1, 0); // uncompressed
+  r0.writeUInt32BE(htmlBuf.length, 4);
+  r0.writeUInt16BE(1, 8);
+  r0.writeUInt16BE(0, 12);
+
+  const palm = Buffer.alloc(78);
+  palm.write("TestMobi", 0, "ascii");
+  palm.write("BOOKMOBI", 60, "ascii");
+  palm.writeUInt16BE(2, 76);
+  const offsets = Buffer.alloc(16);
+  offsets.writeUInt32BE(94, 0);
+  offsets.writeUInt32BE(94 + r0.length, 8);
+  return Buffer.concat([palm, offsets, r0, htmlBuf]);
 }
 
 describe("T8 Dual-Mode Import (Single-Book Parse Preview + Local Directory Scan)", () => {
@@ -112,7 +173,7 @@ describe("T8 Dual-Mode Import (Single-Book Parse Preview + Local Directory Scan)
   it("scans a local directory recursively, detects sibling covers & corrupt files, imports with auto-category & ACL, and deduplicates on re-scan", async () => {
     const db = getDb(dbPath);
 
-    // Write multi-format books + sibling cover + unsupported file + corrupt file into scanDir
+    // Write multi-format books (EPUB/PDF/TXT/MOBI) + sibling cover + unsupported file + corrupt file into scanDir
     const epubBuf = await buildSampleEpub("深空远征", "陈远", "9787000022222");
     fs.writeFileSync(path.join(scanDir, "科幻小说", "deep-space.epub"), epubBuf);
 
@@ -128,13 +189,21 @@ describe("T8 Dual-Mode Import (Single-Book Parse Preview + Local Directory Scan)
       "第一章 启程\n驶入寂静航道。\n\n第二章 归航\n重返母港。\n",
       "utf8"
     );
-    fs.writeFileSync(path.join(scanDir, "ignored.mobi"), Buffer.from("not-supported"));
+    const mobiBuf = buildMinimalTestMobi(
+      "星河战记",
+      "陈星海",
+      "未来书局",
+      "9787000033333",
+      "<html><body><h1>第一章 出击</h1><p>舰队升空。</p></body></html>"
+    );
+    fs.writeFileSync(path.join(scanDir, "科幻小说", "galaxy-war.mobi"), mobiBuf);
+    fs.writeFileSync(path.join(scanDir, "ignored.azw3"), Buffer.from("not-supported"));
     fs.writeFileSync(path.join(scanDir, "corrupt.epub"), Buffer.from("broken-zip-bytes"));
 
     // 1. Scan directory (recursive)
     const scan1 = await scanLocalDirectory(scanDir, { recursive: true }, db);
-    expect(scan1.totalFound).toBe(4); // ignored.mobi skipped
-    expect(scan1.newCount).toBe(3);
+    expect(scan1.totalFound).toBe(5); // ignored.azw3 skipped
+    expect(scan1.newCount).toBe(4);
     expect(scan1.duplicateCount).toBe(0);
     expect(scan1.invalidCount).toBe(1);
 
@@ -148,6 +217,13 @@ describe("T8 Dual-Mode Import (Single-Book Parse Preview + Local Directory Scan)
     )!;
     expect(epubCandidate.title).toBe("深空远征");
     expect(epubCandidate.hasEmbeddedCover).toBe(true);
+
+    const mobiCandidate = scan1.items.find((i) => i.format === "MOBI")!;
+    expect(mobiCandidate.title).toBe("星河战记");
+    expect(mobiCandidate.author).toBe("陈星海");
+    expect(mobiCandidate.publisher).toBe("未来书局");
+    expect(mobiCandidate.isbn).toBe("9787000033333");
+    expect(mobiCandidate.parseError).toBeNull();
 
     // 2. Batch import valid files as RESTRICTED for reader1 only, with autoCategoryFromSubDir
     const importable = scan1.items.filter((i) => !i.alreadyImported && !i.parseError);
@@ -170,7 +246,7 @@ describe("T8 Dual-Mode Import (Single-Book Parse Preview + Local Directory Scan)
       db
     );
 
-    expect(imported.importedCount).toBe(3);
+    expect(imported.importedCount).toBe(4);
     expect(imported.skippedCount).toBe(0);
     expect(imported.failedCount).toBe(0);
 
@@ -178,6 +254,7 @@ describe("T8 Dual-Mode Import (Single-Book Parse Preview + Local Directory Scan)
     expect(fs.existsSync(path.join(scanDir, "科幻小说", "deep-space.epub"))).toBe(true);
     expect(fs.existsSync(path.join(scanDir, "技术笔记", "systems.pdf"))).toBe(true);
     expect(fs.existsSync(path.join(scanDir, "科幻小说", "rogue-beacon.txt"))).toBe(true);
+    expect(fs.existsSync(path.join(scanDir, "科幻小说", "galaxy-war.mobi"))).toBe(true);
 
     // Verify auto-created categories from subdirs
     const { flat: cats } = listCategoriesForUser(adminUser, db);
@@ -185,16 +262,16 @@ describe("T8 Dual-Mode Import (Single-Book Parse Preview + Local Directory Scan)
       expect.arrayContaining(["科幻小说", "技术笔记"])
     );
 
-    // Verify strict ACL: reader1 sees 3 books, reader2 sees 0
-    expect(listBooksForUser(reader1, {}, db).books).toHaveLength(3);
+    // Verify strict ACL: reader1 sees 4 books, reader2 sees 0
+    expect(listBooksForUser(reader1, {}, db).books).toHaveLength(4);
     expect(listBooksForUser(reader2, {}, db).books).toHaveLength(0);
     const importedBookId = imported.importedBooks[0].id;
     expect((await getBookReaderPayload(reader1, importedBookId, db)).status).toBe("ok");
     expect((await getBookReaderPayload(reader2, importedBookId, db)).status).toBe("forbidden");
 
-    // 3. Re-scan same directory -> all 3 valid books are flagged alreadyImported!
+    // 3. Re-scan same directory -> all 4 valid books are flagged alreadyImported!
     const scan2 = await scanLocalDirectory(scanDir, { recursive: true }, db);
-    expect(scan2.duplicateCount).toBe(3);
+    expect(scan2.duplicateCount).toBe(4);
     expect(scan2.newCount).toBe(0);
 
     // 4. Browser folder batch upload skips already-imported duplicate & imports a new book

@@ -12,6 +12,7 @@ export const FORMAT_LABELS: Record<BookFormat, string> = {
   TXT: "TXT",
   PDF: "PDF",
   MD: "MD",
+  MOBI: "MOBI",
 };
 
 export const READ_STATUS_LABELS: Record<BookReadStatus, string> = {

@@ -1,6 +1,6 @@
 export type UserRole = "ADMIN" | "USER";
 export type UserStatus = "ACTIVE" | "DISABLED";
-export type BookFormat = "EPUB" | "TXT" | "PDF" | "MD";
+export type BookFormat = "EPUB" | "TXT" | "PDF" | "MD" | "MOBI";
 export type BookReadStatus = "UNREAD" | "READING" | "READ" | "SHELVED";
 export type BookVisibility = "PUBLIC" | "RESTRICTED" | "PRIVATE";
 export type CoverSource = "UPLOAD" | "EPUB" | "GENERATED";
@@ -206,7 +206,7 @@ export interface ParsedEbookContent {
   metadata?: ParsedEbookMetadata;
 }
 
-export const BOOK_FORMATS: BookFormat[] = ["EPUB", "TXT", "PDF", "MD"];
+export const BOOK_FORMATS: BookFormat[] = ["EPUB", "TXT", "PDF", "MD", "MOBI"];
 export const BOOK_READ_STATUSES: BookReadStatus[] = [
   "UNREAD",
   "READING",

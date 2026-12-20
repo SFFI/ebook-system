@@ -10,6 +10,7 @@ import {
 import { getDb } from "./db";
 import { parseEbookBuffer } from "./parsers";
 import { parseEpubMetadataOnly } from "./parsers/epub";
+import { inspectMobiFileFast, parseMobiMetadataOnly } from "./parsers/mobi";
 import { inspectPdfBufferFast } from "./parsers/pdf";
 import {
   deleteBookFile,
@@ -394,6 +395,23 @@ export async function scanLocalDirectory(
         if (entry.format === "MD") {
           const h1 = /^#\s+(.+?)\s*#*$/m.exec(text);
           title = h1?.[1]?.replace(/[*_~`]/g, "").trim() || fallbackName;
+        }
+      } else if (entry.format === "MOBI") {
+        if (fileSize > 512 * 1024 * 1024) {
+          throw new Error("MOBI 文件过大（超过 512MB）");
+        }
+        const preview = inspectMobiFileFast(entry.fullPath);
+        const meta = preview.metadata;
+        title = meta.title?.trim() || fallbackName;
+        if (meta.author && meta.author !== "未知作者") {
+          author = meta.author;
+        }
+        publisher = meta.publisher?.trim() || null;
+        publishDate = meta.publishDate?.trim() || null;
+        isbn = meta.isbn?.trim() || null;
+        hasEmbeddedCover = preview.hasEmbeddedCover;
+        if (preview.isDrmProtected) {
+          parseError = "该 MOBI 文件包含 DRM 加密，暂不支持解析";
         }
       } else if (fileSize <= 60 * 1024 * 1024) {
         // EPUB metadata-only OPF preview (no spine decompression or cover base64 decoding)

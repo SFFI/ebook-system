@@ -52,6 +52,7 @@ function inferFormatFromName(filename: string): BookFormat | null {
   if (lower.endsWith(".txt")) return "TXT";
   if (lower.endsWith(".pdf")) return "PDF";
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "MD";
+  if (lower.endsWith(".mobi") || lower.endsWith(".prc")) return "MOBI";
   return null;
 }
 
@@ -605,7 +606,7 @@ export function DirectoryImportPanel({
                     <span>递归扫描子目录（最多 5 层 / 500 本）</span>
                   </label>
                   <span className="text-slate-400">
-                    自动识别 EPUB / TXT / PDF / MD，只读扫描不修改原文件
+                    自动识别 EPUB / TXT / PDF / MD / MOBI，只读扫描不修改原文件
                   </span>
                 </div>
               </div>
@@ -758,7 +759,7 @@ export function DirectoryImportPanel({
                 选择本地文件夹或将整个书籍文件夹拖拽到此处
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                自动扫描其中全部 EPUB / TXT / PDF / MD 电子书，并自动匹配同目录封面图
+                自动扫描其中全部 EPUB / TXT / PDF / MD / MOBI 电子书，并自动匹配同目录封面图
               </p>
               <input
                 ref={folderInputRef}

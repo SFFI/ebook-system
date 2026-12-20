@@ -2,6 +2,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth";
 import { parseEpubMetadataOnly } from "@/lib/parsers/epub";
+import { parseMobiMetadataOnly } from "@/lib/parsers/mobi";
 import { parseEbookBuffer } from "@/lib/parsers";
 import {
   inferFormatFromFilename,
@@ -47,7 +48,7 @@ export async function POST(request: Request) {
 
   if (!inferredFormat) {
     return NextResponse.json(
-      { error: "不支持的电子书格式，请上传 .epub、.txt、.pdf 或 .md 文件" },
+      { error: "不支持的电子书格式，请上传 .epub、.txt、.pdf、.md 或 .mobi 文件" },
       { status: 400 }
     );
   }
@@ -65,6 +66,29 @@ export async function POST(request: Request) {
   try {
     if (inferredFormat === "EPUB") {
       const preview = await parseEpubMetadataOnly(buffer);
+      const meta = preview.metadata;
+      return NextResponse.json({
+        format: inferredFormat,
+        title: meta.title?.trim() || fallbackName,
+        author: meta.author?.trim() || "",
+        publisher: meta.publisher?.trim() || "",
+        publishDate: meta.publishDate?.trim() || "",
+        isbn: meta.isbn?.trim() || "",
+        summary: meta.summary?.trim() || "",
+        hasEmbeddedCover: preview.hasEmbeddedCover,
+        totalChapters: null,
+        totalPages: null,
+      });
+    }
+
+    if (inferredFormat === "MOBI") {
+      const preview = parseMobiMetadataOnly(buffer);
+      if (preview.isDrmProtected) {
+        return NextResponse.json(
+          { error: "该 MOBI 文件包含 DRM 加密，暂不支持解析与导入" },
+          { status: 400 }
+        );
+      }
       const meta = preview.metadata;
       return NextResponse.json({
         format: inferredFormat,
