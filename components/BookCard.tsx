@@ -88,7 +88,7 @@ export function BookCard({
             seed={book.id}
             className="aspect-[3/4] w-full transition-transform duration-300 group-hover:scale-[1.02]"
           />
-          {book.visibility === "PRIVATE" && (
+          {book.visibility !== "PUBLIC" && (
             <span className="absolute bottom-2 right-2 rounded-md bg-rose-700/95 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-white shadow-sm">
               私有
             </span>
