@@ -52,7 +52,7 @@ export function PdfCanvasReader({
     async function loadPdf() {
       try {
         const pdfjsLib = await import("pdfjs-dist");
-        pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdf.worker.min.mjs";
+        pdfjsLib.GlobalWorkerOptions.workerSrc = "/pdfjs/pdf.worker.min.mjs";
 
         const res = await fetch(fileUrl, { credentials: "include" });
         if (!res.ok) {
@@ -69,6 +69,9 @@ export function PdfCanvasReader({
         const loadingTask = pdfjsLib.getDocument({
           data: new Uint8Array(buffer),
           useSystemFonts: true,
+          cMapUrl: "/pdfjs/cmaps/",
+          cMapPacked: true,
+          standardFontDataUrl: "/pdfjs/standard_fonts/",
         });
         const loadedDoc = await loadingTask.promise;
         if (cancelled) {

@@ -9,6 +9,8 @@ dist/
 .env*.local
 data/
 public/uploads/
+public/pdfjs/
+public/pdf.worker.min.mjs
 *.tsbuildinfo
 next-env.d.ts
 playwright-report/

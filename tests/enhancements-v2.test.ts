@@ -592,4 +592,20 @@ describe("Enhancements v2: AZW3, Share Links, Default Scan Directory, WeRead/Dou
     deleteBookRecord(privUpload.book.id, db);
     deleteBookRecord(pubUpload.book.id, db);
   });
+
+  it("bundles pdfjs CMaps and standard_fonts so non-embedded CJK Type0/GBK PDFs render text cleanly", () => {
+    expect(fs.existsSync(path.resolve("public/pdfjs/pdf.worker.min.mjs"))).toBe(true);
+    expect(fs.existsSync(path.resolve("public/pdfjs/cmaps/GBK-EUC-H.bcmap"))).toBe(true);
+    expect(fs.existsSync(path.resolve("public/pdfjs/cmaps/UniGB-UCS2-H.bcmap"))).toBe(true);
+    expect(fs.existsSync(path.resolve("public/pdfjs/standard_fonts/FoxitSerif.pfb"))).toBe(true);
+
+    const readerSrc = fs.readFileSync(
+      path.resolve("components/reader/PdfCanvasReader.tsx"),
+      "utf8"
+    );
+    expect(readerSrc).toContain('workerSrc = "/pdfjs/pdf.worker.min.mjs"');
+    expect(readerSrc).toContain('cMapUrl: "/pdfjs/cmaps/"');
+    expect(readerSrc).toContain("cMapPacked: true");
+    expect(readerSrc).toContain('standardFontDataUrl: "/pdfjs/standard_fonts/"');
+  });
 });
