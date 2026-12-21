@@ -1,6 +1,6 @@
 export type UserRole = "ADMIN" | "USER";
 export type UserStatus = "ACTIVE" | "DISABLED";
-export type BookFormat = "EPUB" | "TXT" | "PDF" | "MD" | "MOBI";
+export type BookFormat = "EPUB" | "TXT" | "PDF" | "MD" | "MOBI" | "AZW3";
 export type BookReadStatus = "UNREAD" | "READING" | "READ" | "SHELVED";
 export type BookVisibility = "PUBLIC" | "RESTRICTED" | "PRIVATE";
 export type PublishRequestStatus = "NONE" | "PENDING" | "APPROVED" | "REJECTED";
@@ -95,6 +95,7 @@ export interface BookRecord {
   publish_reviewed_by: number | null;
   publish_reviewed_at: string | null;
   publish_review_note: string | null;
+  share_token: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -225,7 +226,7 @@ export interface ParsedEbookContent {
   metadata?: ParsedEbookMetadata;
 }
 
-export const BOOK_FORMATS: BookFormat[] = ["EPUB", "TXT", "PDF", "MD", "MOBI"];
+export const BOOK_FORMATS: BookFormat[] = ["EPUB", "TXT", "PDF", "MD", "MOBI", "AZW3"];
 export const BOOK_READ_STATUSES: BookReadStatus[] = [
   "UNREAD",
   "READING",

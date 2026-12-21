@@ -3,7 +3,7 @@ import { parseEpubBuffer } from "./epub";
 import { parseTxtBuffer } from "./txt";
 import { parseMarkdownBuffer } from "./markdown";
 import { parsePdfBuffer } from "./pdf";
-import { parseMobiBuffer } from "./mobi";
+import { parseMobiBuffer, parseAzw3Buffer } from "./mobi";
 
 export { parseEpubBuffer, parseEpubMetadataOnly } from "./epub";
 export {
@@ -17,6 +17,7 @@ export { parseMarkdownBuffer } from "./markdown";
 export { parsePdfBuffer } from "./pdf";
 export {
   parseMobiBuffer,
+  parseAzw3Buffer,
   parseMobiMetadataOnly,
   inspectMobiFileFast,
 } from "./mobi";
@@ -41,7 +42,9 @@ export async function parseEbookBuffer(
     case "PDF":
       return parsePdfBuffer(buffer, fallbackTitle);
     case "MOBI":
-      return parseMobiBuffer(buffer, fallbackTitle);
+      return parseMobiBuffer(buffer, fallbackTitle, "MOBI");
+    case "AZW3":
+      return parseAzw3Buffer(buffer, fallbackTitle);
     default:
       throw new Error(`不支持的电子书格式: ${String(format)}`);
   }

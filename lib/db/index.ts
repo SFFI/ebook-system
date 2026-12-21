@@ -57,7 +57,7 @@ function migrateBooksFormatConstraintIfNeeded(db: DatabaseSync): void {
     )
     .get() as { sql: string | null } | undefined;
 
-  if (!row?.sql || row.sql.includes("'MOBI'")) {
+  if (!row?.sql || row.sql.includes("'AZW3'")) {
     return;
   }
 
@@ -77,7 +77,7 @@ function migrateBooksFormatConstraintIfNeeded(db: DatabaseSync): void {
           publisher TEXT,
           publish_date TEXT,
           isbn TEXT,
-          format TEXT NOT NULL CHECK (format IN ('EPUB', 'TXT', 'PDF', 'MD', 'MOBI')),
+          format TEXT NOT NULL CHECK (format IN ('EPUB', 'TXT', 'PDF', 'MD', 'MOBI', 'AZW3')),
           read_status TEXT NOT NULL DEFAULT 'UNREAD' CHECK (read_status IN ('UNREAD', 'READING', 'READ', 'SHELVED')),
           tags_json TEXT NOT NULL DEFAULT '[]',
           category_id INTEGER,
@@ -98,6 +98,7 @@ function migrateBooksFormatConstraintIfNeeded(db: DatabaseSync): void {
           publish_reviewed_by INTEGER,
           publish_reviewed_at TEXT,
           publish_review_note TEXT,
+          share_token TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL,
@@ -113,6 +114,7 @@ function migrateBooksFormatConstraintIfNeeded(db: DatabaseSync): void {
           cover_source, visibility, uploaded_by,
           publish_request_status, publish_requested_by, publish_requested_at,
           publish_reviewed_by, publish_reviewed_at, publish_review_note,
+          share_token,
           created_at, updated_at
         )
         SELECT
@@ -122,6 +124,7 @@ function migrateBooksFormatConstraintIfNeeded(db: DatabaseSync): void {
           cover_source, visibility, uploaded_by,
           publish_request_status, publish_requested_by, publish_requested_at,
           publish_reviewed_by, publish_reviewed_at, publish_review_note,
+          share_token,
           created_at, updated_at
         FROM books;
         DROP TABLE books;
@@ -172,6 +175,9 @@ export function initSchema(db: DatabaseSync): void {
   if (!colNames.has("publish_review_note")) {
     db.exec("ALTER TABLE books ADD COLUMN publish_review_note TEXT");
   }
+  if (!colNames.has("share_token")) {
+    db.exec("ALTER TABLE books ADD COLUMN share_token TEXT");
+  }
   migrateBooksFormatConstraintIfNeeded(db);
   const missingPublicIdRows = db
     .prepare(
@@ -203,6 +209,7 @@ export function initSchema(db: DatabaseSync): void {
   db.exec(
     "CREATE INDEX IF NOT EXISTS idx_books_publish_request_status ON books(publish_request_status)"
   );
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_books_share_token ON books(share_token)");
 }
 
 export function resetDbForPath(dbPath: string): void {

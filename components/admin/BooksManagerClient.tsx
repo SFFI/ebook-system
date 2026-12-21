@@ -22,6 +22,8 @@ import {
 } from "lucide-react";
 import { CoverArt } from "@/components/CoverArt";
 import { DirectoryImportPanel } from "@/components/admin/DirectoryImportPanel";
+import { MetadataLookupPanel } from "@/components/MetadataLookupPanel";
+import type { ExternalBookMetadata } from "@/lib/book-metadata";
 import {
   FORMAT_LABELS,
   READ_STATUS_LABELS,
@@ -79,6 +81,7 @@ function inferFormatFromName(filename: string): BookFormat | null {
   if (lower.endsWith(".pdf")) return "PDF";
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "MD";
   if (lower.endsWith(".mobi") || lower.endsWith(".prc")) return "MOBI";
+  if (lower.endsWith(".azw3")) return "AZW3";
   return null;
 }
 
@@ -134,6 +137,7 @@ interface BooksManagerClientProps {
   seriesList: SeriesSummary[];
   users: PublicUser[];
   initialBookAccessMap: Record<number, number[]>;
+  defaultScanDirectory?: string;
   initialFilters?: {
     q?: string;
     format?: string;
@@ -159,6 +163,7 @@ export function BooksManagerClient({
   seriesList,
   users,
   initialBookAccessMap,
+  defaultScanDirectory = "/library/localStore",
   initialFilters,
 }: BooksManagerClientProps) {
   const [books, setBooks] = useState<BookItem[]>(initialBooks);
@@ -732,6 +737,43 @@ export function BooksManagerClient({
       setBatchError("网络请求失败，请稍后重试");
     } finally {
       setBatchSaving(false);
+    }
+  };
+
+  const applyExternalMetadata = async (
+    meta: ExternalBookMetadata,
+    downloadedCoverUrl: string | null
+  ) => {
+    setForm((prev) => ({
+      ...prev,
+      title: meta.title || prev.title,
+      subtitle: meta.subtitle ?? prev.subtitle,
+      author: meta.author || prev.author,
+      publisher: meta.publisher ?? prev.publisher,
+      publishDate: meta.publishDate ?? prev.publishDate,
+      isbn: meta.isbn ?? prev.isbn,
+      rating: meta.rating !== null ? String(meta.rating) : prev.rating,
+      summary: meta.summary ?? prev.summary,
+      removeCover: downloadedCoverUrl ? false : prev.removeCover,
+    }));
+    if (downloadedCoverUrl) {
+      try {
+        const res = await fetch(downloadedCoverUrl);
+        if (res.ok) {
+          const blob = await res.blob();
+          const ext = downloadedCoverUrl.split(".").pop()?.toLowerCase() || "jpg";
+          const file = new File([blob], `fetched-cover.${ext}`, {
+            type: blob.type || "image/jpeg",
+          });
+          setCoverFile(file);
+          if (coverPreviewUrl) {
+            URL.revokeObjectURL(coverPreviewUrl);
+          }
+          setCoverPreviewUrl(URL.createObjectURL(file));
+        }
+      } catch {
+        // ignore cover fetch failure
+      }
     }
   };
 
@@ -1804,7 +1846,7 @@ export function BooksManagerClient({
                 <p className="text-xs text-slate-500">
                   {editingBook
                     ? "支持修改元数据、替换电子书文件或封面以及调整三态可见性"
-                    : "上传 EPUB / TXT / PDF / MD / MOBI 电子书，留空元数据可自动提取书籍内嵌信息"}
+                    : "上传 EPUB / TXT / PDF / MD / MOBI / AZW3 电子书，留空元数据可自动提取书籍内嵌信息"}
                 </p>
               </div>
               <button
@@ -1860,6 +1902,7 @@ export function BooksManagerClient({
                 categories={categories}
                 seriesList={seriesList}
                 users={users}
+                defaultScanDirectory={defaultScanDirectory}
                 onImported={refreshBooks}
                 onClose={closeFormModal}
               />
@@ -1890,7 +1933,7 @@ export function BooksManagerClient({
                     <input
                       id="book-file-input"
                       type="file"
-                      accept=".epub,.txt,.pdf,.md,.mobi,.prc"
+                      accept=".epub,.txt,.pdf,.md,.mobi,.prc,.azw3"
                       onChange={handleBookFileChange}
                       className="block w-full rounded-lg border border-slate-200 bg-white text-xs text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
                     />
@@ -1903,7 +1946,7 @@ export function BooksManagerClient({
                       </p>
                     )}
                     <p className="mt-1.5 text-[11px] text-slate-500">
-                      支持 .epub、.txt、.pdf、.md、.mobi；选择文件后将自动读取书籍自带信息并回填到下方表单，可自由修改。
+                      支持 .epub、.txt、.pdf、.md、.mobi、.azw3；选择文件后将自动读取书籍自带信息并回填到下方表单，可自由修改。
                     </p>
                     {parsingBookFile && (
                       <p className="mt-1 text-[11px] font-medium text-indigo-600">
@@ -1966,6 +2009,11 @@ export function BooksManagerClient({
                   </span>
                 </div>
               </div>
+
+              <MetadataLookupPanel
+                defaultQuery={form.title || form.isbn}
+                onApply={applyExternalMetadata}
+              />
 
               {/* Primary Metadata */}
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">

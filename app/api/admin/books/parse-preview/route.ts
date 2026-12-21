@@ -2,8 +2,7 @@ import path from "node:path";
 import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth";
 import { parseEpubMetadataOnly } from "@/lib/parsers/epub";
-import { parseMobiMetadataOnly } from "@/lib/parsers/mobi";
-import { parseEbookBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
+import { parseEbookBuffer, parseMobiBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
 import {
   inferFormatFromFilename,
   inferFormatFromMime,
@@ -81,15 +80,9 @@ export async function POST(request: Request) {
       });
     }
 
-    if (inferredFormat === "MOBI") {
-      const preview = parseMobiMetadataOnly(buffer);
-      if (preview.isDrmProtected) {
-        return NextResponse.json(
-          { error: "该 MOBI 文件包含 DRM 加密，暂不支持解析与导入" },
-          { status: 400 }
-        );
-      }
-      const meta = preview.metadata;
+    if (inferredFormat === "MOBI" || inferredFormat === "AZW3") {
+      const parsed = await parseMobiBuffer(buffer, fallbackName, inferredFormat);
+      const meta = parsed.metadata ?? {};
       return NextResponse.json({
         format: inferredFormat,
         title: meta.title?.trim() || fallbackName,
@@ -98,8 +91,8 @@ export async function POST(request: Request) {
         publishDate: meta.publishDate?.trim() || "",
         isbn: meta.isbn?.trim() || "",
         summary: meta.summary?.trim() || "",
-        hasEmbeddedCover: preview.hasEmbeddedCover,
-        totalChapters: null,
+        hasEmbeddedCover: Boolean(meta.coverBuffer && meta.coverBuffer.length > 0),
+        totalChapters: parsed.chapters.length,
         totalPages: null,
       });
     }

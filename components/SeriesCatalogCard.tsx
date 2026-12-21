@@ -30,6 +30,7 @@ const FORMAT_BADGE_STYLES: Record<BookFormat, string> = {
   PDF: "bg-rose-600/90 text-white",
   MD: "bg-emerald-600/90 text-white",
   MOBI: "bg-amber-600/90 text-white",
+  AZW3: "bg-purple-600/90 text-white",
 };
 
 export function SeriesCatalogCard({

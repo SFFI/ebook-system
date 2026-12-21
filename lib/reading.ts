@@ -564,6 +564,7 @@ export function getAdminDashboardStats(db?: DatabaseSync) {
     PDF: 0,
     MD: 0,
     MOBI: 0,
+    AZW3: 0,
   };
   for (const r of formatRows) {
     if (r.format in formatCounts) {

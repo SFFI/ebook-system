@@ -15,6 +15,8 @@ import {
   X,
 } from "lucide-react";
 import { CoverArt } from "@/components/CoverArt";
+import { MetadataLookupPanel } from "@/components/MetadataLookupPanel";
+import type { ExternalBookMetadata } from "@/lib/book-metadata";
 import {
   FORMAT_LABELS,
   SHELF_STATUS_LABELS,
@@ -53,6 +55,7 @@ function inferFormatFromName(filename: string): BookFormat | null {
   if (lower.endsWith(".pdf")) return "PDF";
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "MD";
   if (lower.endsWith(".mobi") || lower.endsWith(".prc")) return "MOBI";
+  if (lower.endsWith(".azw3")) return "AZW3";
   return null;
 }
 
@@ -96,6 +99,9 @@ export function ShelfManagerClient({ initialItems }: ShelfManagerClientProps) {
   const [uploadForm, setUploadForm] = useState({
     title: "",
     author: "",
+    publisher: "",
+    publishDate: "",
+    isbn: "",
     tags: "",
     summary: "",
     requestPublic: false,
@@ -197,6 +203,9 @@ export function ShelfManagerClient({ initialItems }: ShelfManagerClientProps) {
     setUploadForm({
       title: "",
       author: "",
+      publisher: "",
+      publishDate: "",
+      isbn: "",
       tags: "",
       summary: "",
       requestPublic: false,
@@ -222,7 +231,7 @@ export function ShelfManagerClient({ initialItems }: ShelfManagerClientProps) {
     setDetectedFormat(guessed);
 
     if (!guessed) {
-      setUploadError("不支持的电子书格式，请上传 .epub、.txt、.pdf、.md 或 .mobi 文件");
+      setUploadError("不支持的电子书格式，请上传 .epub、.txt、.pdf、.md、.mobi 或 .azw3 文件");
       setParsingFile(false);
       return;
     }
@@ -261,6 +270,37 @@ export function ShelfManagerClient({ initialItems }: ShelfManagerClientProps) {
     }
   }
 
+  async function handleApplyExternalMetadata(
+    meta: ExternalBookMetadata,
+    downloadedCoverUrl: string | null
+  ) {
+    setUploadForm((prev) => ({
+      ...prev,
+      title: meta.title || prev.title,
+      author: meta.author || prev.author,
+      publisher: meta.publisher ?? prev.publisher,
+      publishDate: meta.publishDate ?? prev.publishDate,
+      isbn: meta.isbn ?? prev.isbn,
+      summary: meta.summary ?? prev.summary,
+    }));
+    if (downloadedCoverUrl) {
+      try {
+        const res = await fetch(downloadedCoverUrl);
+        if (res.ok) {
+          const blob = await res.blob();
+          const ext = downloadedCoverUrl.split(".").pop()?.toLowerCase() || "jpg";
+          setCoverFile(
+            new File([blob], `fetched-cover.${ext}`, {
+              type: blob.type || "image/jpeg",
+            })
+          );
+        }
+      } catch {
+        // ignore cover fetch failure
+      }
+    }
+  }
+
   async function handleUploadSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!uploadFile) {
@@ -274,6 +314,9 @@ export function ShelfManagerClient({ initialItems }: ShelfManagerClientProps) {
       fd.set("file", uploadFile);
       if (uploadForm.title.trim()) fd.set("title", uploadForm.title.trim());
       if (uploadForm.author.trim()) fd.set("author", uploadForm.author.trim());
+      if (uploadForm.publisher.trim()) fd.set("publisher", uploadForm.publisher.trim());
+      if (uploadForm.publishDate.trim()) fd.set("publishDate", uploadForm.publishDate.trim());
+      if (uploadForm.isbn.trim()) fd.set("isbn", uploadForm.isbn.trim());
       if (uploadForm.tags.trim()) fd.set("tags", uploadForm.tags.trim());
       if (uploadForm.summary.trim()) fd.set("summary", uploadForm.summary.trim());
       fd.set("requestPublic", uploadForm.requestPublic ? "true" : "false");
@@ -600,7 +643,7 @@ export function ShelfManagerClient({ initialItems }: ShelfManagerClientProps) {
                   上传书籍到我的书架
                 </h3>
                 <p className="mt-0.5 text-xs text-slate-500">
-                  支持 EPUB / TXT / PDF / MD / MOBI，按文件 SHA-256 自动去重
+                  支持 EPUB / TXT / PDF / MD / MOBI / AZW3，按文件 SHA-256 自动去重
                 </p>
               </div>
               <button
@@ -638,7 +681,7 @@ export function ShelfManagerClient({ initialItems }: ShelfManagerClientProps) {
                 <input
                   id="shelf-book-file"
                   type="file"
-                  accept=".epub,.txt,.pdf,.md,.markdown,.mobi,.prc"
+                  accept=".epub,.txt,.pdf,.md,.markdown,.mobi,.prc,.azw3"
                   onChange={(e) => handleFileSelect(e.target.files?.[0] ?? null)}
                   className="block w-full rounded-lg border border-slate-200 bg-white text-xs text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
                 />
@@ -688,6 +731,15 @@ export function ShelfManagerClient({ initialItems }: ShelfManagerClientProps) {
                     </p>
                   </div>
                 </div>
+              )}
+
+              {/* External Metadata Lookup (WeRead / Douban) */}
+              {!duplicateInfo && (
+                <MetadataLookupPanel
+                  compact
+                  defaultQuery={uploadForm.title || uploadFile?.name.replace(/\.[^.]+$/, "") || ""}
+                  onApply={handleApplyExternalMetadata}
+                />
               )}
 
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

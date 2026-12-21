@@ -414,9 +414,9 @@ export async function scanLocalDirectory(
           const h1 = /^#\s+(.+?)\s*#*$/m.exec(text);
           title = h1?.[1]?.replace(/[*_~`]/g, "").trim() || fallbackName;
         }
-      } else if (entry.format === "MOBI") {
+      } else if (entry.format === "MOBI" || entry.format === "AZW3") {
         if (fileSize > 512 * 1024 * 1024) {
-          throw new Error("MOBI 文件过大（超过 512MB）");
+          throw new Error(`${entry.format} 文件过大（超过 512MB）`);
         }
         const preview = inspectMobiFileFast(entry.fullPath);
         const meta = preview.metadata;
@@ -429,7 +429,7 @@ export async function scanLocalDirectory(
         isbn = meta.isbn?.trim() || null;
         hasEmbeddedCover = preview.hasEmbeddedCover;
         if (preview.isDrmProtected) {
-          parseError = "该 MOBI 文件包含 DRM 加密，暂不支持解析";
+          parseError = `该 ${entry.format} 文件包含 DRM 加密，暂不支持解析`;
         }
       } else if (fileSize <= 60 * 1024 * 1024) {
         // EPUB metadata-only OPF preview (no spine decompression or cover base64 decoding)

@@ -104,6 +104,9 @@ interface MobiRecord0Info {
   encryptionType: number;
   mobiMagic: string;
   headerLength: number;
+  fileVersion: number;
+  fdstIndex: number;
+  extraRecordDataFlags: number;
   encoding: number;
   firstImageIndex: number;
   fullName: string;
@@ -236,6 +239,9 @@ function parseRecord0(r0: Buffer, dbName: string, magic: string): MobiRecord0Inf
       encryptionType,
       mobiMagic,
       headerLength: 0,
+      fileVersion: 0,
+      fdstIndex: 0xffffffff,
+      extraRecordDataFlags: 0,
       encoding: 65001,
       firstImageIndex: 0xffffffff,
       fullName: dbName,
@@ -245,11 +251,18 @@ function parseRecord0(r0: Buffer, dbName: string, magic: string): MobiRecord0Inf
   }
 
   const headerLength = r0.readUInt32BE(20);
+  const fileVersion = r0.length >= 100 ? r0.readUInt32BE(96) : 0;
   const encoding = r0.length >= 32 ? r0.readUInt32BE(28) : 65001;
   const firstImageIndex =
     r0.length >= 112 ? r0.readUInt32BE(108) : 0xffffffff;
   const exthFlags = r0.length >= 132 ? r0.readUInt32BE(128) : 0;
   const hasExth = (exthFlags & 0x40) !== 0;
+  const fdstIndex =
+    headerLength >= 196 && r0.length >= 212
+      ? r0.readUInt32BE(208)
+      : 0xffffffff;
+  const extraRecordDataFlags =
+    headerLength >= 246 && r0.length >= 262 ? r0.readUInt16BE(258) : 0;
 
   let fullName = "";
   if (r0.length >= 92) {
@@ -298,6 +311,9 @@ function parseRecord0(r0: Buffer, dbName: string, magic: string): MobiRecord0Inf
     encryptionType,
     mobiMagic,
     headerLength,
+    fileVersion,
+    fdstIndex,
+    extraRecordDataFlags,
     encoding,
     firstImageIndex,
     fullName,
@@ -342,7 +358,7 @@ function extractMetadataFromRecord0(
   if (pubDate) metadata.publishDate = pubDate;
 
   let hasEmbeddedCover = false;
-  const coverBufEntry = r0Info.exthMap.get(201);
+  const coverBufEntry = r0Info.exthMap.get(201) ?? r0Info.exthMap.get(129);
   if (
     coverBufEntry &&
     coverBufEntry.length >= 4 &&
@@ -520,6 +536,59 @@ function decompressPalmDocRecord(src: Buffer): Buffer {
   }
 
   return Buffer.from(out);
+}
+
+function readKf8TrailingEntrySize(data: Buffer): number {
+  let num = 0;
+  const len = data.length;
+  for (let i = 1; i <= 4 && i <= len; i++) {
+    const v = data[len - i];
+    if ((v & 0x80) !== 0) {
+      num = 0;
+    }
+    num = (num << 7) | (v & 0x7f);
+    if ((v & 0x80) === 0) {
+      return num;
+    }
+  }
+  return 0;
+}
+
+function stripKf8TrailingData(rawRec: Buffer, extraFlags: number): Buffer {
+  if (extraFlags === 0 || rawRec.length <= 4) return rawRec;
+  let trim = 0;
+  let test = extraFlags >> 1;
+  while (test > 0) {
+    if ((test & 1) !== 0) {
+      const remaining = rawRec.subarray(0, rawRec.length - trim);
+      trim += readKf8TrailingEntrySize(remaining);
+    }
+    test >>= 1;
+  }
+  if ((extraFlags & 1) !== 0) {
+    const idx = rawRec.length - trim - 1;
+    if (idx >= 0) {
+      trim += (rawRec[idx] & 0x03) + 1;
+    }
+  }
+  if (trim <= 0 || trim >= rawRec.length) return rawRec;
+  return rawRec.subarray(0, rawRec.length - trim);
+}
+
+function decodeKindleBase32(code: string): number | null {
+  const normalized = code.trim().toUpperCase();
+  if (!normalized) return null;
+  let value = 0;
+  for (let i = 0; i < normalized.length; i++) {
+    const c = normalized.charCodeAt(i);
+    let digit = -1;
+    if (c >= 48 && c <= 57) digit = c - 48; // '0'-'9' => 0..9
+    else if (c >= 65 && c <= 86) digit = c - 55; // 'A'-'V' => 10..31
+    if (digit < 0) return null;
+    value = value * 32 + digit;
+    if (value > 20000) return null;
+  }
+  return value;
 }
 
 function escapeHtml(text: string): string {
@@ -762,34 +831,86 @@ function sanitizeMobiChapterHtml(
   return { html, plainText, firstHeading };
 }
 
-function splitRawMobiHtml(rawHtml: string): string[] {
+function splitRawMobiHtml(rawHtml: string, isAzw3 = false): string[] {
   const cleaned = rawHtml.replace(/^\uFEFF/, "");
+
+  // 1. Classic MOBI pagebreak tags
   const pagebreakParts = cleaned
     .split(/<mbp:pagebreak\b[^>]*\/?>/i)
     .map((part) => part.trim())
     .filter((part) => part.length > 0);
 
-  const rawSections =
+  let rawSections =
     pagebreakParts.length > 1 ? pagebreakParts : [cleaned.trim()];
 
-  const sections: string[] = [];
-  for (const section of rawSections) {
-    if (section.length <= 60 * 1024) {
-      sections.push(section);
-      continue;
+  // 2. AZW3/KF8 split markers (Calibre / KindleGen part comments)
+  if (isAzw3 && rawSections.length === 1) {
+    const markerParts = rawSections[0]
+      .split(/(?=<!--\s*(?:split|chapter|part)\b[^>]*-->|<\/?div[^>]*class=["'][^"']*part\d+[^"']*["'][^>]*>)/i)
+      .map((part) => part.trim())
+      .filter((part) => part.length > 0);
+    if (markerParts.length > 1) {
+      rawSections = markerParts;
     }
-    // Split large single-page HTML blocks by <h1>/<h2> tags to keep reader responsive
+  }
+
+  const sections: string[] = [];
+  const splitLargeByHeadings = (
+    section: string,
+    maxChunk: number,
+    minHeadingSplitLen: number
+  ) => {
+    if (section.length <= minHeadingSplitLen) {
+      sections.push(section);
+      return;
+    }
     const headingSplits = section.split(/(?=<h[12]\b[^>]*>)/i);
-    let current = "";
-    for (const piece of headingSplits) {
-      if (current && current.length + piece.length > 60 * 1024) {
-        sections.push(current);
-        current = piece;
+    if (headingSplits.length > 1) {
+      let current = "";
+      for (const piece of headingSplits) {
+        if (current && current.length + piece.length > maxChunk) {
+          sections.push(current);
+          current = piece;
+        } else {
+          current += piece;
+        }
+      }
+      if (current.trim()) sections.push(current);
+      return;
+    }
+
+    // Fallback split by </p> or </div> when a single block exceeds 60KB without headings
+    if (section.length <= maxChunk) {
+      sections.push(section);
+      return;
+    }
+    const paraParts = section.split(/(?<=<\/(?:p|div|section|article)>)/i);
+    let buf = "";
+    for (const part of paraParts) {
+      if (buf && buf.length + part.length > maxChunk) {
+        sections.push(buf);
+        buf = part;
       } else {
-        current += piece;
+        buf += part;
       }
     }
-    if (current.trim()) sections.push(current);
+    if (buf.trim()) sections.push(buf);
+  };
+
+  for (const section of rawSections) {
+    if (section.length === 0) continue;
+    if (isAzw3) {
+      const h12Matches = section.match(/<h[12]\b[^>]*>/gi);
+      if ((h12Matches && h12Matches.length >= 2) || section.length > 60 * 1024) {
+        splitLargeByHeadings(section, 60 * 1024, 18 * 1024);
+      } else {
+        sections.push(section);
+      }
+    } else if (section.length <= 60 * 1024) {
+      sections.push(section);
+    } else {
+      splitLargeByHeadings(section, 60 * 1024, 60 * 1024);
+    }
   }
 
   return sections.length > 0 ? sections : [cleaned];
@@ -797,11 +918,14 @@ function splitRawMobiHtml(rawHtml: string): string[] {
 
 export async function parseMobiBuffer(
   buffer: Buffer,
-  fallbackTitle?: string
+  fallbackTitle?: string,
+  format: "MOBI" | "AZW3" = "MOBI"
 ): Promise<ParsedEbookContent> {
+  const isAzw3 = format === "AZW3";
+  const label = isAzw3 ? "AZW3" : "MOBI";
   const preview = parseMobiMetadataOnly(buffer);
   if (preview.isDrmProtected) {
-    throw new Error("该 MOBI 文件包含 DRM 加密，暂不支持解析与在线阅读");
+    throw new Error(`该 ${label} 文件包含 DRM 加密，暂不支持解析与在线阅读`);
   }
 
   const numRecords = buffer.readUInt16BE(76);
@@ -809,7 +933,7 @@ export async function parseMobiBuffer(
   const palm = parsePalmHeader(buffer.subarray(0, tableEnd));
   const r0Bounds = resolveRecordBounds(palm, 0, buffer.length);
   if (!r0Bounds) {
-    throw new Error("无法解析 MOBI 文件：头记录缺失");
+    throw new Error(`无法解析 ${label} 文件：头记录缺失`);
   }
   const r0Info = parseRecord0(
     buffer.subarray(r0Bounds.start, r0Bounds.end),
@@ -819,10 +943,11 @@ export async function parseMobiBuffer(
 
   if (r0Info.compression !== 1 && r0Info.compression !== 2) {
     throw new Error(
-      `暂不支持该 MOBI 文件的压缩算法（算法编号 ${r0Info.compression}），请转换为 EPUB 或 TXT 后导入`
+      `暂不支持该 ${label} 文件的压缩算法（算法编号 ${r0Info.compression}），请转换为 EPUB 或 TXT 后导入`
     );
   }
 
+  const isKf8Container = isAzw3 || r0Info.fileVersion === 8;
   const textChunks: Buffer[] = [];
   const maxTextRecord = Math.min(
     r0Info.textRecordCount,
@@ -832,8 +957,11 @@ export async function parseMobiBuffer(
   for (let recIdx = 1; recIdx <= maxTextRecord; recIdx++) {
     const bounds = resolveRecordBounds(palm, recIdx, buffer.length);
     if (!bounds) break;
-    const rawRec = buffer.subarray(bounds.start, bounds.end);
+    let rawRec = buffer.subarray(bounds.start, bounds.end);
     if (rawRec.length === 0) continue;
+    if (isKf8Container && r0Info.extraRecordDataFlags !== 0) {
+      rawRec = stripKf8TrailingData(rawRec, r0Info.extraRecordDataFlags);
+    }
     if (r0Info.compression === 2) {
       textChunks.push(decompressPalmDocRecord(rawRec));
     } else {
@@ -842,13 +970,34 @@ export async function parseMobiBuffer(
   }
 
   const fullTextBuf = Buffer.concat(textChunks);
+
+  // For KF8/AZW3 with FDST, Flow 0 end sits at offset 16 (header 0..11, flow0Start 12..15, flow0End 16..19)
+  let targetTextLength = r0Info.textLength;
+  if (
+    isKf8Container &&
+    r0Info.fdstIndex !== 0xffffffff &&
+    r0Info.fdstIndex > maxTextRecord &&
+    r0Info.fdstIndex < palm.numRecords
+  ) {
+    const fdstBounds = resolveRecordBounds(palm, r0Info.fdstIndex, buffer.length);
+    if (fdstBounds && fdstBounds.end - fdstBounds.start >= 20) {
+      const fdst = buffer.subarray(fdstBounds.start, fdstBounds.end);
+      if (fdst.subarray(0, 4).toString("ascii") === "FDST") {
+        const flow0End = fdst.readUInt32BE(16);
+        if (flow0End > 0 && (targetTextLength === 0 || flow0End < targetTextLength)) {
+          targetTextLength = flow0End;
+        }
+      }
+    }
+  }
+
   const trimmedTextBuf =
-    r0Info.textLength > 0 && r0Info.textLength < fullTextBuf.length
-      ? fullTextBuf.subarray(0, r0Info.textLength)
+    targetTextLength > 0 && targetTextLength < fullTextBuf.length
+      ? fullTextBuf.subarray(0, targetTextLength)
       : fullTextBuf;
 
   const rawHtml = decodeBufferText(trimmedTextBuf, r0Info.encoding);
-  const rawSections = splitRawMobiHtml(rawHtml);
+  const rawSections = splitRawMobiHtml(rawHtml, isKf8Container);
 
   const imageCache = new Map<number, string | null>();
   const resolveImage = (
@@ -867,6 +1016,14 @@ export async function parseMobiBuffer(
       const numMatch = /^(\d{1,5})(?:\.[a-z0-9]+)?$/i.exec(trimmed);
       if (numMatch) {
         relIndex = Number(numMatch[1]) - 1;
+      } else {
+        const kindleEmbedMatch = /^kindle:embed:([0-9A-Za-z]+)/i.exec(trimmed);
+        if (kindleEmbedMatch) {
+          const decodedIdx = decodeKindleBase32(kindleEmbedMatch[1]);
+          if (decodedIdx !== null && decodedIdx >= 1) {
+            relIndex = decodedIdx - 1;
+          }
+        }
       }
     }
     if (relIndex === null || relIndex < 0 || relIndex > 10000) return null;
@@ -904,7 +1061,7 @@ export async function parseMobiBuffer(
     if (!sanitized.html.trim() && !sanitized.plainText.trim()) continue;
 
     const index = chapters.length;
-    const id = `mobi-ch-${index}`;
+    const id = `${isAzw3 ? "azw3" : "mobi"}-ch-${index}`;
     const chapterTitle =
       sanitized.firstHeading ||
       (index === 0 && preview.metadata.title ? "正文开篇" : `第 ${index + 1} 节`);
@@ -920,19 +1077,26 @@ export async function parseMobiBuffer(
   }
 
   if (chapters.length === 0) {
-    throw new Error("无法解析 MOBI 文件：未提取到有效正文内容");
+    throw new Error(`无法解析 ${label} 文件：未提取到有效正文内容`);
   }
 
   const title =
-    preview.metadata.title?.trim() || fallbackTitle?.trim() || "未命名 MOBI";
+    preview.metadata.title?.trim() || fallbackTitle?.trim() || `未命名 ${label}`;
   const author = preview.metadata.author?.trim() || "未知作者";
 
   return {
-    format: "MOBI",
+    format,
     title,
     author,
     chapters,
     toc,
     metadata: preview.metadata,
   };
+}
+
+export async function parseAzw3Buffer(
+  buffer: Buffer,
+  fallbackTitle?: string
+): Promise<ParsedEbookContent> {
+  return parseMobiBuffer(buffer, fallbackTitle, "AZW3");
 }

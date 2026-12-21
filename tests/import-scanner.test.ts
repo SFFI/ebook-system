@@ -197,12 +197,12 @@ describe("T8 Dual-Mode Import (Single-Book Parse Preview + Local Directory Scan)
       "<html><body><h1>第一章 出击</h1><p>舰队升空。</p></body></html>"
     );
     fs.writeFileSync(path.join(scanDir, "科幻小说", "galaxy-war.mobi"), mobiBuf);
-    fs.writeFileSync(path.join(scanDir, "ignored.azw3"), Buffer.from("not-supported"));
+    fs.writeFileSync(path.join(scanDir, "ignored.fb2"), Buffer.from("not-supported"));
     fs.writeFileSync(path.join(scanDir, "corrupt.epub"), Buffer.from("broken-zip-bytes"));
 
     // 1. Scan directory (recursive)
     const scan1 = await scanLocalDirectory(scanDir, { recursive: true }, db);
-    expect(scan1.totalFound).toBe(5); // ignored.azw3 skipped
+    expect(scan1.totalFound).toBe(5); // ignored.fb2 skipped
     expect(scan1.newCount).toBe(4);
     expect(scan1.duplicateCount).toBe(0);
     expect(scan1.invalidCount).toBe(1);

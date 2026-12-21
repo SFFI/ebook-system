@@ -15,7 +15,7 @@ import {
   computeBufferFingerprint,
   computeBufferHash,
 } from "@/lib/import-scanner";
-import { parseEbookBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
+import { parseEbookBuffer, parseMobiBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
 import {
   deleteBookFile,
   deleteCoverFile,
@@ -167,6 +167,8 @@ export async function PATCH(request: Request, context: RouteContext) {
         try {
           if (format === "TXT") {
             parseTxtMetadataOnly(buf, file.name);
+          } else if (format === "AZW3") {
+            await parseMobiBuffer(buf, file.name, "AZW3");
           } else {
             await parseEbookBuffer(format, buf);
           }

@@ -15,6 +15,24 @@ body {
   @apply bg-slate-50 text-slate-900 antialiased;
 }
 
+body:has(.ebook-reader-viewport) {
+  overflow: hidden;
+  height: 100dvh;
+}
+
+.ebook-paginate-prose {
+  column-fill: auto;
+  box-sizing: border-box;
+}
+
+.ebook-paginate-prose img,
+.ebook-paginate-prose table,
+.ebook-paginate-prose pre,
+.ebook-paginate-prose blockquote {
+  break-inside: avoid;
+  max-width: 100%;
+}
+
 /* Reader EPUB & Markdown typography */
 .ebook-prose p {
   margin-bottom: 1.15em;

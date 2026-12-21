@@ -4,6 +4,7 @@ import { getCurrentUserFromRequest, toPublicUser } from "@/lib/auth";
 import { listBooksForUser } from "@/lib/books";
 import { listCategoriesForUser } from "@/lib/categories";
 import { getDb } from "@/lib/db";
+import { getServerScanDirectory } from "@/lib/settings";
 import { listSeriesForUser } from "@/lib/series";
 import type { UserRecord } from "@/lib/types";
 import { BooksManagerClient } from "@/components/admin/BooksManagerClient";
@@ -72,6 +73,7 @@ export default async function AdminBooksPage({
       seriesList={seriesList}
       users={users}
       initialBookAccessMap={bookAccessMap}
+      defaultScanDirectory={getServerScanDirectory(db)}
       initialFilters={{
         q: sp.q ?? "",
         format: sp.format ?? "",

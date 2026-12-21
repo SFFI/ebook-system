@@ -2097,3 +2097,107 @@ export function getPendingPublishRequestCount(db?: DatabaseSync): number {
     .get() as { cnt: number };
   return Number(row.cnt);
 }
+
+export function getOrCreateBookShareToken(
+  bookId: number,
+  db?: DatabaseSync,
+  reset = false
+): string {
+  const conn = db ?? getDb();
+  const existing = conn
+    .prepare("SELECT share_token FROM books WHERE id = ?")
+    .get(bookId) as { share_token: string | null } | undefined;
+  if (!existing) {
+    throw new Error("书籍不存在");
+  }
+  if (!reset && existing.share_token && existing.share_token.trim()) {
+    return existing.share_token;
+  }
+  const token = crypto.randomBytes(16).toString("hex");
+  conn
+    .prepare("UPDATE books SET share_token = ?, updated_at = ? WHERE id = ?")
+    .run(token, nowIso(), bookId);
+  return token;
+}
+
+export type ClaimBookShareResult =
+  | { status: "not_found" }
+  | { status: "invalid_token" }
+  | {
+      status: "ok";
+      book: BookItem;
+      granted: boolean;
+      alreadyAccessible: boolean;
+    };
+
+export function claimBookShareForUser(
+  user: Pick<UserRecord, "id" | "role" | "status">,
+  publicId: string,
+  token: string,
+  db?: DatabaseSync
+): ClaimBookShareResult {
+  const conn = db ?? getDb();
+  const book = getBookByPublicId(publicId, conn);
+  if (!book) {
+    return { status: "not_found" };
+  }
+
+  if (book.visibility === "PUBLIC") {
+    const detail = getBookDetailForUser(user, book.id, conn);
+    if (detail.status !== "ok") return { status: "not_found" };
+    return {
+      status: "ok",
+      book: detail.book,
+      granted: false,
+      alreadyAccessible: true,
+    };
+  }
+
+  const cleanToken = token.trim();
+  if (!cleanToken || !book.share_token || book.share_token !== cleanToken) {
+    return { status: "invalid_token" };
+  }
+
+  const existingAccess = canUserAccessBookById(user, book.id, conn).allowed;
+  if (!existingAccess) {
+    const ts = nowIso();
+    withTransaction(conn, () => {
+      if (book.visibility === "PRIVATE") {
+        conn
+          .prepare(
+            "UPDATE books SET visibility = 'RESTRICTED', updated_at = ? WHERE id = ?"
+          )
+          .run(ts, book.id);
+        if (book.uploaded_by !== null && book.uploaded_by !== user.id) {
+          const origOwner = conn
+            .prepare("SELECT id, role FROM users WHERE id = ?")
+            .get(book.uploaded_by) as { id: number; role: string } | undefined;
+          if (origOwner && origOwner.role !== "ADMIN") {
+            conn
+              .prepare(
+                "INSERT OR IGNORE INTO book_user_access (book_id, user_id, granted_at) VALUES (?, ?, ?)"
+              )
+              .run(book.id, origOwner.id, ts);
+          }
+        }
+      }
+      conn
+        .prepare(
+          "INSERT OR IGNORE INTO book_user_access (book_id, user_id, granted_at) VALUES (?, ?, ?)"
+        )
+        .run(book.id, user.id, ts);
+      addBookToUserShelfIfMissing(user.id, book.id, "WANT_TO_READ", conn);
+    });
+  }
+
+  const detail = getBookDetailForUser(user, book.id, conn);
+  if (detail.status !== "ok") {
+    throw new Error("激活分享书籍权限失败");
+  }
+  return {
+    status: "ok",
+    book: detail.book,
+    granted: !existingAccess,
+    alreadyAccessible: existingAccess,
+  };
+}

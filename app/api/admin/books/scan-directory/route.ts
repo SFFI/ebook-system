@@ -2,36 +2,55 @@ import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { scanLocalDirectory } from "@/lib/import-scanner";
+import {
+  getServerScanDirectory,
+  setServerScanDirectory,
+  validateServerScanDirectory,
+} from "@/lib/settings";
 
 export async function POST(request: Request) {
   const auth = await requireApiAdmin(request);
   if ("errorResponse" in auth) return auth.errorResponse;
 
-  let body: unknown;
+  let body: Record<string, unknown> = {};
   try {
-    body = await request.json();
+    const parsed = await request.json();
+    if (parsed && typeof parsed === "object") {
+      body = parsed as Record<string, unknown>;
+    }
   } catch {
-    return NextResponse.json({ error: "请求体格式错误" }, { status: 400 });
+    // allow empty JSON body to scan saved default directory
   }
 
-  const { dirPath, recursive } = (body ?? {}) as {
-    dirPath?: unknown;
-    recursive?: unknown;
-  };
+  const { dirPath, recursive, saveAsDefault } = body;
+  const db = getDb();
 
-  if (typeof dirPath !== "string" || !dirPath.trim()) {
+  let targetDir: string;
+  try {
+    const rawDir =
+      typeof dirPath === "string" && dirPath.trim()
+        ? dirPath
+        : getServerScanDirectory(db);
+    targetDir = validateServerScanDirectory(rawDir);
+  } catch (err) {
     return NextResponse.json(
-      { error: "请输入需要扫描的服务器目录路径" },
+      {
+        error:
+          err instanceof Error ? err.message : "请输入需要扫描的服务器目录路径",
+      },
       { status: 400 }
     );
   }
 
   try {
     const result = await scanLocalDirectory(
-      dirPath,
+      targetDir,
       { recursive: recursive !== false },
-      getDb()
+      db
     );
+    if (saveAsDefault === true) {
+      setServerScanDirectory(targetDir, db);
+    }
     return NextResponse.json(result);
   } catch (err) {
     return NextResponse.json(

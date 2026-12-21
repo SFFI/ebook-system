@@ -17,12 +17,14 @@ import {
   Layers,
   Lock,
   Plus,
+  Share2,
   Star,
   Trash2,
   User,
   Building2,
 } from "lucide-react";
 import { CoverArt } from "@/components/CoverArt";
+import { BookShareModal } from "@/components/BookShareModal";
 import {
   READ_STATUS_LABELS,
   READ_STATUS_STYLES,
@@ -77,6 +79,7 @@ export function BookDetailClient({
   const [book, setBook] = useState<BookItem>(initialBook);
   const [busy, setBusy] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
+  const [shareOpen, setShareOpen] = useState(false);
 
   const progress = Math.round(book.progressPercent ?? 0);
   const isOnShelf = Boolean(book.isOnShelf);
@@ -348,6 +351,17 @@ export function BookDetailClient({
                   </button>
                 ))}
 
+              {isAuthenticated && (
+                <button
+                  type="button"
+                  onClick={() => setShareOpen(true)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700"
+                >
+                  <Share2 className="h-4 w-4" />
+                  <span>分享书籍</span>
+                </button>
+              )}
+
               {isAuthenticated && book.visibility !== "PUBLIC" && (
                 <button
                   type="button"
@@ -615,6 +629,9 @@ export function BookDetailClient({
             </div>
           )}
         </section>
+      )}
+      {shareOpen && (
+        <BookShareModal book={book} onClose={() => setShareOpen(false)} />
       )}
     </div>
   );

@@ -1,14 +1,17 @@
 import React from "react";
 import Link from "next/link";
-import { ArrowLeft, Lock, LogIn, SearchX } from "lucide-react";
-import { getBookReaderPayloadByPublicId } from "@/lib/books";
+import { ArrowLeft, Lock, LogIn, SearchX, UserPlus } from "lucide-react";
+import {
+  claimBookShareForUser,
+  getBookReaderPayloadByPublicId,
+} from "@/lib/books";
 import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 import { getPageUser } from "@/lib/session";
 import { EbookReaderClient } from "@/components/reader/EbookReaderClient";
 
 interface ReaderPageProps {
   params: Promise<{ id: string }>;
-  searchParams?: Promise<{ ch?: string }>;
+  searchParams?: Promise<{ ch?: string; share?: string }>;
 }
 
 export default async function ReaderPage({
@@ -23,6 +26,8 @@ export default async function ReaderPage({
 
   const parsedCh =
     sp?.ch && /^\d+$/.test(sp.ch) ? Number(sp.ch) : undefined;
+  const shareToken = sp?.share?.trim() || "";
+  const readerReturnPath = `/read/${rawId}${shareToken ? `?share=${encodeURIComponent(shareToken)}` : ""}`;
 
   let payload:
     | Awaited<ReturnType<typeof getBookReaderPayloadByPublicId>>
@@ -32,6 +37,16 @@ export default async function ReaderPage({
     payload = await getBookReaderPayloadByPublicId(actor, rawId, undefined, {
       chapterIndex: parsedCh,
     });
+
+    // Auto-claim shared private book visibility once recipient is logged in
+    if (payload.status === "forbidden" && isAuthenticated && shareToken) {
+      const claim = claimBookShareForUser(user, rawId, shareToken);
+      if (claim.status === "ok") {
+        payload = await getBookReaderPayloadByPublicId(user, rawId, undefined, {
+          chapterIndex: parsedCh,
+        });
+      }
+    }
   } catch (err) {
     payload = {
       status: "error",
@@ -42,6 +57,40 @@ export default async function ReaderPage({
 
   if (payload.status === "forbidden") {
     if (!isAuthenticated) {
+      if (shareToken) {
+        return (
+          <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
+            <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
+              <div className="mx-auto mb-4 flex h-14 w-14 items-center justify-center rounded-full bg-indigo-50 text-indigo-600">
+                <Lock className="h-7 w-7" />
+              </div>
+              <h1 className="font-serif text-2xl font-bold text-slate-900">
+                登录后自动开启分享书籍
+              </h1>
+              <p className="mt-2 text-sm leading-relaxed text-slate-500">
+                您正在访问他人分享的专属电子书，请登录或注册账号，登录成功后将自动为您新增可见权限并开始阅读。
+              </p>
+              <div className="mt-6 flex flex-wrap justify-center gap-3">
+                <Link
+                  href={`/login?next=${encodeURIComponent(readerReturnPath)}`}
+                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-indigo-700"
+                >
+                  <LogIn className="h-4 w-4" />
+                  <span>登录并开启阅读</span>
+                </Link>
+                <Link
+                  href={`/register?next=${encodeURIComponent(readerReturnPath)}`}
+                  className="inline-flex items-center gap-2 rounded-lg border border-indigo-200 bg-indigo-50 px-5 py-2.5 text-sm font-medium text-indigo-700 hover:bg-indigo-100"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  <span>注册新账号</span>
+                </Link>
+              </div>
+            </div>
+          </main>
+        );
+      }
+
       return (
         <main className="flex min-h-screen items-center justify-center bg-slate-50 px-4">
           <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-10 text-center shadow-sm">
@@ -56,7 +105,7 @@ export default async function ReaderPage({
             </p>
             <div className="mt-6 flex justify-center gap-3">
               <Link
-                href={`/login?next=${encodeURIComponent(`/read/${rawId}`)}`}
+                href={`/login?next=${encodeURIComponent(readerReturnPath)}`}
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-medium text-white hover:bg-indigo-700"
               >
                 <LogIn className="h-4 w-4" />

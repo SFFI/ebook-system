@@ -848,4 +848,135 @@ test.describe.serial("Ebook Reading & Management System E2E", () => {
     await expect(page.getByText(newDisplayName).first()).toBeVisible();
     await logout(page);
   });
+
+  test("8. Default scan directory, book share link auto-visibility on login & fixed-height paginated reader", async ({
+    page,
+  }) => {
+    // 1. Admin opens DirectoryImportPanel -> default scan directory is prefilled with /library/localStore
+    await loginAs(page, "admin", "admin123");
+    await page.goto("/admin/books");
+    await page.getByRole("button", { name: "目录扫描导入" }).click();
+    const dirDialog = page.getByRole("dialog", { name: "新建书籍" });
+    await expect(dirDialog).toBeVisible();
+    await expect(dirDialog.locator("#scan-server-dir-path")).toHaveValue(
+      "/library/localStore"
+    );
+    await dirDialog.getByRole("button", { name: "关闭弹窗" }).click();
+
+    // Admin uploads a public multi-chapter book for fixed-height pagination test
+    const sampleTxtPath = path.join(os.tmpdir(), "e2e-paginate-book.txt");
+    fs.writeFileSync(
+      sampleTxtPath,
+      [
+        "第一章 翻页测试开篇",
+        ...Array.from(
+          { length: 20 },
+          (_, i) =>
+            `段落 ${i + 1}：这是一段用于测试固定页面高度与翻页模式的正文内容，确保多栏布局能够按视口高度精准分页并支持按钮与键盘翻页。`
+        ),
+        "第二章 翻页测试续章",
+        "第二章正文内容，验证跨章翻页衔接。",
+      ].join("\n"),
+      "utf8"
+    );
+    await page.getByRole("button", { name: "新建书籍" }).click();
+    const createDlg = page.getByRole("dialog", { name: "新建书籍" });
+    await createDlg.locator("#book-file-input").setInputFiles(sampleTxtPath);
+    await expect(createDlg.locator("#book-title")).toHaveValue(
+      "e2e-paginate-book",
+      { timeout: 15000 }
+    );
+    await createDlg.locator("#book-title").fill("E2E翻页模式测试书");
+    await createDlg.getByRole("button", { name: "保存书籍" }).click();
+    await expect(createDlg).toHaveCount(0, { timeout: 15000 });
+    fs.rmSync(sampleTxtPath, { force: true });
+
+    // 2. reader1 generates a private book share link from /books/[publicId]
+    await logout(page);
+    await loginAs(page, "reader1", "reader123");
+    const r1ListRes = await page.request.get("/api/books");
+    const r1List = (await r1ListRes.json()) as {
+      books: Array<{ publicId: string; title: string }>;
+    };
+    const reader1Only = r1List.books.find((b) =>
+      b.title.includes("边缘信标")
+    )!;
+    await page.goto(`/books/${reader1Only.publicId}`);
+    await page.getByRole("button", { name: "分享书籍" }).click();
+    const shareDialog = page.getByRole("dialog", { name: "分享书籍链接" });
+    await expect(shareDialog).toBeVisible({ timeout: 15000 });
+    await expect(shareDialog.locator("#book-share-url")).toHaveValue(
+      new RegExp(`/read/${reader1Only.publicId}\\?share=[0-9a-f]{32}$`)
+    );
+    const shareUrl = await shareDialog.locator("#book-share-url").inputValue();
+    const sharePath = new URL(shareUrl).pathname + new URL(shareUrl).search;
+    await shareDialog.getByRole("button", { name: "关闭分享弹窗" }).click();
+
+    // 3. reader2 visits reader1's private share link -> auto-granted visibility & opens reader!
+    await logout(page);
+    await loginAs(page, "reader2", "reader123");
+    await page.goto(sharePath);
+    await expect(page).toHaveURL(new RegExp(`/read/${reader1Only.publicId}`), {
+      timeout: 15000,
+    });
+    await expect(page.locator(".ebook-prose")).toBeVisible({ timeout: 15000 });
+
+    // 4. Fixed viewport height & Page-Turn mode verification on public multi-chapter TXT
+    const guestBooksRes = await page.request.get("/api/books");
+    const guestBooks = (await guestBooksRes.json()) as {
+      books: Array<{ publicId: string; title: string }>;
+    };
+    const paginateBook = guestBooks.books.find(
+      (b) => b.title === "E2E翻页模式测试书"
+    )!;
+    await page.goto(`/read/${paginateBook.publicId}`);
+    await expect(page.locator(".ebook-prose")).toBeVisible({ timeout: 15000 });
+
+    // Outer page viewport must be locked (no outer scroll growth)
+    const viewportLock = await page.evaluate(() => {
+      const root = document.querySelector(".ebook-reader-viewport");
+      return {
+        bodyOverflow: getComputedStyle(document.body).overflow,
+        rootOverflow: root ? getComputedStyle(root).overflow : "",
+        docScrollable: document.documentElement.scrollHeight > window.innerHeight + 4,
+      };
+    });
+    expect(viewportLock.bodyOverflow).toBe("hidden");
+    expect(viewportLock.rootOverflow).toBe("hidden");
+    expect(viewportLock.docScrollable).toBe(false);
+
+    // Switch to Page-Turn mode -> verify dynamic multi-page pagination & prev/next navigation
+    await page.getByRole("button", { name: "翻页", exact: true }).click();
+    await expect(page.getByTestId("paginated-reader-article")).toBeVisible();
+    await expect(page.getByTestId("paginated-page-indicator")).toHaveText(
+      /^第 1 \/ [2-9]\d* 页$/,
+      { timeout: 10000 }
+    );
+    await page.getByRole("button", { name: "下一页" }).click();
+    await expect(page.getByTestId("paginated-page-indicator")).toHaveText(
+      /^第 2 \/ [2-9]\d* 页$/
+    );
+    await page.keyboard.press("ArrowLeft");
+    await expect(page.getByTestId("paginated-page-indicator")).toHaveText(
+      /^第 1 \/ [2-9]\d* 页$/
+    );
+    // Open TOC -> switch to Chapter 2 in page-turn mode and confirm pagination resets cleanly
+    await page.getByRole("button", { name: "目录" }).click();
+    await page.getByRole("button", { name: /第二章 翻页测试续章/ }).click();
+    await expect(
+      page.getByText(/第 \d+ \/ \d+ 章 · 第二章 翻页测试续章/)
+    ).toBeVisible({ timeout: 10000 });
+    await expect(page.getByTestId("paginated-page-indicator")).toHaveText(
+      "第 1 / 1 页"
+    );
+    await page.getByRole("button", { name: "关闭目录" }).click();
+
+    // Switch back to Scroll mode
+    await page.getByRole("button", { name: "滚动", exact: true }).click();
+    await expect(
+      page.getByRole("heading", { name: "第二章 翻页测试续章" })
+    ).toBeVisible();
+
+    await logout(page);
+  });
 });

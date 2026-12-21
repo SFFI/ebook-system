@@ -35,6 +35,7 @@ const FORMAT_BAR_COLORS: Record<string, string> = {
   PDF: "bg-rose-500",
   MD: "bg-sky-600",
   MOBI: "bg-amber-600",
+  AZW3: "bg-purple-600",
 };
 
 const VISIBILITY_BAR_COLORS: Record<string, string> = {

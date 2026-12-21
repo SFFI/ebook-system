@@ -53,6 +53,7 @@ function inferFormatFromName(filename: string): BookFormat | null {
   if (lower.endsWith(".pdf")) return "PDF";
   if (lower.endsWith(".md") || lower.endsWith(".markdown")) return "MD";
   if (lower.endsWith(".mobi") || lower.endsWith(".prc")) return "MOBI";
+  if (lower.endsWith(".azw3")) return "AZW3";
   return null;
 }
 
@@ -193,6 +194,7 @@ interface DirectoryImportPanelProps {
   categories: CategoryTreeNode[];
   seriesList: SeriesSummary[];
   users: PublicUser[];
+  defaultScanDirectory?: string;
   onImported: () => Promise<void>;
   onClose: () => void;
 }
@@ -201,6 +203,7 @@ export function DirectoryImportPanel({
   categories,
   seriesList,
   users,
+  defaultScanDirectory = "/library/localStore",
   onImported,
   onClose,
 }: DirectoryImportPanelProps) {
@@ -216,7 +219,14 @@ export function DirectoryImportPanel({
   const [scanChannel, setScanChannel] = useState<"server" | "folder">("server");
 
   // Server directory scan state
-  const [dirPath, setDirPath] = useState<string>("");
+  const [savedDefaultDir, setSavedDefaultDir] = useState<string>(
+    defaultScanDirectory.trim() || "/library/localStore"
+  );
+  const [dirPath, setDirPath] = useState<string>(
+    defaultScanDirectory.trim() || "/library/localStore"
+  );
+  const [savingDefaultDir, setSavingDefaultDir] = useState<boolean>(false);
+  const [defaultDirNotice, setDefaultDirNotice] = useState<string | null>(null);
   const [recursive, setRecursive] = useState<boolean>(true);
   const [scanningServer, setScanningServer] = useState<boolean>(false);
   const [serverScanResult, setServerScanResult] =
@@ -289,6 +299,41 @@ export function DirectoryImportPanel({
       setErrorMsg("网络请求失败，无法扫描目录");
     } finally {
       setScanningServer(false);
+    }
+  }
+
+  async function handleSaveDefaultDirectory() {
+    const trimmed = dirPath.trim();
+    if (!trimmed) {
+      setErrorMsg("请输入需要保存为默认的服务器目录路径");
+      return;
+    }
+    setErrorMsg(null);
+    setDefaultDirNotice(null);
+    setSavingDefaultDir(true);
+    try {
+      const res = await fetch("/api/admin/settings", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ serverScanDirectory: trimmed }),
+      });
+      const data = (await res.json()) as {
+        serverScanDirectory?: string;
+        error?: string;
+      };
+      if (!res.ok || !data.serverScanDirectory) {
+        setErrorMsg(data.error || "保存默认扫描目录失败");
+        return;
+      }
+      setSavedDefaultDir(data.serverScanDirectory);
+      setDirPath(data.serverScanDirectory);
+      setDefaultDirNotice(
+        `已保存为默认扫描目录：${data.serverScanDirectory}（下次打开自动填充）`
+      );
+    } catch {
+      setErrorMsg("网络请求失败，保存默认目录失败");
+    } finally {
+      setSavingDefaultDir(false);
     }
   }
 
@@ -577,10 +622,26 @@ export function DirectoryImportPanel({
                     id="scan-server-dir-path"
                     type="text"
                     value={dirPath}
-                    onChange={(e) => setDirPath(e.target.value)}
-                    placeholder="例如：Z:\小说\localStore 或 D:\Books"
+                    onChange={(e) => {
+                      setDirPath(e.target.value);
+                      setDefaultDirNotice(null);
+                    }}
+                    placeholder="默认：/library/localStore"
                     className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-800 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                   />
+                  <button
+                    type="button"
+                    onClick={handleSaveDefaultDirectory}
+                    disabled={
+                      savingDefaultDir ||
+                      scanningServer ||
+                      !dirPath.trim() ||
+                      dirPath.trim() === savedDefaultDir
+                    }
+                    className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-300 hover:text-indigo-700 disabled:opacity-50"
+                  >
+                    {savingDefaultDir ? "保存中..." : "保存为默认目录"}
+                  </button>
                   <button
                     type="button"
                     onClick={() => handleScanServerDirectory()}
@@ -595,6 +656,11 @@ export function DirectoryImportPanel({
                     <span>{scanningServer ? "扫描中..." : "开始扫描"}</span>
                   </button>
                 </div>
+                {defaultDirNotice && (
+                  <p className="mt-2 text-xs font-medium text-emerald-700">
+                    {defaultDirNotice}
+                  </p>
+                )}
                 <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-slate-600">
                   <label className="inline-flex cursor-pointer items-center gap-1.5">
                     <input
@@ -606,7 +672,7 @@ export function DirectoryImportPanel({
                     <span>递归扫描子目录（最多 5 层 / 500 本）</span>
                   </label>
                   <span className="text-slate-400">
-                    自动识别 EPUB / TXT / PDF / MD / MOBI，只读扫描不修改原文件
+                    默认扫描目录：{savedDefaultDir}（支持 EPUB / TXT / PDF / MD / MOBI / AZW3）
                   </span>
                 </div>
               </div>
@@ -759,7 +825,7 @@ export function DirectoryImportPanel({
                 选择本地文件夹或将整个书籍文件夹拖拽到此处
               </p>
               <p className="mt-1 text-xs text-slate-500">
-                自动扫描其中全部 EPUB / TXT / PDF / MD / MOBI 电子书，并自动匹配同目录封面图
+                自动扫描其中全部 EPUB / TXT / PDF / MD / MOBI / AZW3 电子书，并自动匹配同目录封面图
               </p>
               <input
                 ref={folderInputRef}

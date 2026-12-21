@@ -18,10 +18,12 @@ import {
   FileText,
   List,
   Plus,
+  Share2,
   Trash2,
   X,
 } from "lucide-react";
 import { PdfCanvasReader } from "@/components/reader/PdfCanvasReader";
+import { BookShareModal } from "@/components/BookShareModal";
 import { NOTE_COLOR_STYLES, NOTE_TYPE_LABELS } from "@/lib/format";
 import { NOTE_COLORS, NOTE_TYPES } from "@/lib/types";
 import type {
@@ -35,12 +37,14 @@ import type {
 } from "@/lib/types";
 
 type ReaderTheme = "light" | "sepia" | "dark";
+type ReadingMode = "scroll" | "page";
 type SaveStatus = "idle" | "saving" | "saved" | "error";
 
 interface ReaderPrefs {
   fontSize: number;
   lineHeight: number;
   theme: ReaderTheme;
+  readingMode?: ReadingMode;
 }
 
 interface EbookReaderClientProps {
@@ -210,6 +214,20 @@ export function EbookReaderClient({
   const [fontSize, setFontSize] = useState<number>(18);
   const [lineHeight, setLineHeight] = useState<number>(1.85);
   const [theme, setTheme] = useState<ReaderTheme>("light");
+  const [readingMode, setReadingMode] = useState<ReadingMode>("scroll");
+  const [chapterPageIndex, setChapterPageIndex] = useState<number>(0);
+  const [pageMetrics, setPageMetrics] = useState<{
+    pageWidth: number;
+    pageGap: number;
+    pageHeight: number;
+    totalPages: number;
+  }>({ pageWidth: 640, pageGap: 64, pageHeight: 480, totalPages: 1 });
+  const chapterPageIndexRef = useRef<number>(0);
+  chapterPageIndexRef.current = chapterPageIndex;
+  const pageMetricsRef = useRef(pageMetrics);
+  pageMetricsRef.current = pageMetrics;
+  const paginatedViewportRef = useRef<HTMLDivElement | null>(null);
+  const paginatedContentRef = useRef<HTMLDivElement | null>(null);
 
   // Navigation state
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(() => {
@@ -267,6 +285,7 @@ export function EbookReaderClient({
   // Drawers & notes
   const [tocOpen, setTocOpen] = useState<boolean>(false);
   const [notesOpen, setNotesOpen] = useState<boolean>(false);
+  const [shareOpen, setShareOpen] = useState<boolean>(false);
   const [notes, setNotes] = useState<ReadingNoteItem[]>(initialNotes);
   const [composerOpen, setComposerOpen] = useState<boolean>(false);
   const [composerType, setComposerType] = useState<NoteType>("NOTE");
@@ -439,6 +458,9 @@ export function EbookReaderClient({
         ) {
           setTheme(parsed.theme);
         }
+        if (parsed.readingMode === "scroll" || parsed.readingMode === "page") {
+          setReadingMode(parsed.readingMode);
+        }
       }
     } catch {
       // ignore invalid localStorage JSON
@@ -450,6 +472,7 @@ export function EbookReaderClient({
       fontSize: next.fontSize ?? fontSize,
       lineHeight: next.lineHeight ?? lineHeight,
       theme: next.theme ?? theme,
+      readingMode: next.readingMode ?? readingMode,
     };
     try {
       window.localStorage.setItem(PREFS_STORAGE_KEY, JSON.stringify(merged));
@@ -476,6 +499,12 @@ export function EbookReaderClient({
     persistPrefs({ theme: next });
   }
 
+  function changeReadingMode(next: ReadingMode) {
+    setReadingMode(next);
+    setChapterPageIndex(0);
+    persistPrefs({ readingMode: next });
+  }
+
   // Deep-link query params (?ch= / ?page=) & saved scroll restoration
   useEffect(() => {
     const urlTarget = parseInitialUrlTarget();
@@ -492,7 +521,12 @@ export function EbookReaderClient({
       return () => clearTimeout(timer);
     }
 
-    if (book.format === "EPUB" || book.format === "TXT" || book.format === "MOBI") {
+    if (
+      book.format === "EPUB" ||
+      book.format === "TXT" ||
+      book.format === "MOBI" ||
+      book.format === "AZW3"
+    ) {
       if (urlTarget.ch !== null) {
         const clamped = Math.min(totalChapters - 1, Math.max(0, urlTarget.ch));
         setCurrentChapterIndex(clamped);
@@ -592,6 +626,7 @@ export function EbookReaderClient({
 
       const commitChapter = () => {
         setVisibleBlockCount(INITIAL_PARAGRAPH_WINDOW);
+        setChapterPageIndex(0);
         setCurrentChapterIndex(clamped);
         if (scrollContainerRef.current) {
           scrollContainerRef.current.scrollTop = 0;
@@ -658,6 +693,169 @@ export function EbookReaderClient({
     ]
   );
 
+  const activeChapter =
+    loadedChapters[currentChapterIndex] ?? chapters[0] ?? null;
+
+  const chapterBlocks = useMemo(() => {
+    if (book.format === "PDF") return null;
+    const rawHtml = activeChapter?.html ?? "";
+    if (!rawHtml) return null;
+    const threshold =
+      readingMode === "page" ? 240_000 : LARGE_CHAPTER_HTML_THRESHOLD;
+    if (rawHtml.length <= threshold) return null;
+    return splitChapterHtmlBlocks(rawHtml);
+  }, [activeChapter?.html, book.format, readingMode]);
+
+  const displayedHtml = useMemo(() => {
+    if (book.format === "PDF") return "";
+    const fullHtml = activeChapter?.html ?? "";
+    if (!chapterBlocks) return fullHtml;
+    return chapterBlocks.slice(0, visibleBlockCount).join("\n");
+  }, [
+    activeChapter?.html,
+    book.format,
+    chapterBlocks,
+    visibleBlockCount,
+  ]);
+
+  // Measure CSS multi-column pagination width/height & total pages in page-turn mode
+  const measurePagination = useCallback(() => {
+    if (readingMode !== "page" || book.format === "PDF") return;
+    const viewport = paginatedViewportRef.current;
+    const contentEl = paginatedContentRef.current;
+    if (!viewport || !contentEl) return;
+
+    const pageWidth = Math.max(240, Math.floor(viewport.clientWidth));
+    const pageHeight = Math.max(200, Math.floor(viewport.clientHeight));
+    if (pageWidth <= 0 || pageHeight <= 0) return;
+
+    const pageGap = window.innerWidth >= 640 ? 64 : 40;
+    contentEl.style.width = `${pageWidth}px`;
+    contentEl.style.height = `${pageHeight}px`;
+    contentEl.style.columnWidth = `${pageWidth}px`;
+    contentEl.style.columnGap = `${pageGap}px`;
+
+    const step = pageWidth + pageGap;
+    const rawScrollW = contentEl.scrollWidth;
+    const totalPages = Math.max(1, Math.ceil((rawScrollW + 4) / step));
+
+    setPageMetrics((prev) =>
+      prev.pageWidth === pageWidth &&
+      prev.pageGap === pageGap &&
+      prev.pageHeight === pageHeight &&
+      prev.totalPages === totalPages
+        ? prev
+        : { pageWidth, pageGap, pageHeight, totalPages }
+    );
+
+    if (chapterPageIndexRef.current >= totalPages) {
+      setChapterPageIndex(totalPages - 1);
+    }
+
+    // Expand giant >240KB chapter chunks automatically when nearing the paginated edge
+    if (
+      chapterBlocks &&
+      visibleBlockCount < chapterBlocks.length &&
+      chapterPageIndexRef.current + 3 >= totalPages
+    ) {
+      setVisibleBlockCount((prev) =>
+        Math.min(chapterBlocks.length, prev + PARAGRAPH_LOAD_BATCH)
+      );
+    }
+  }, [
+    book.format,
+    chapterBlocks,
+    readingMode,
+    visibleBlockCount,
+  ]);
+
+  useEffect(() => {
+    if (readingMode !== "page" || book.format === "PDF") return;
+    setChapterPageIndex(0);
+  }, [readingMode, book.format, currentChapterIndex]);
+
+  useEffect(() => {
+    if (readingMode !== "page" || book.format === "PDF") return;
+    const raf = window.requestAnimationFrame(() => {
+      measurePagination();
+      window.requestAnimationFrame(measurePagination);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [
+    readingMode,
+    book.format,
+    currentChapterIndex,
+    displayedHtml,
+    fontSize,
+    lineHeight,
+    tocOpen,
+    notesOpen,
+    measurePagination,
+  ]);
+
+  useEffect(() => {
+    if (readingMode !== "page" || book.format === "PDF") return;
+    const viewport = paginatedViewportRef.current;
+    if (!viewport || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      measurePagination();
+    });
+    observer.observe(viewport);
+    return () => observer.disconnect();
+  }, [readingMode, book.format, measurePagination]);
+
+  const goToPage = useCallback(
+    (targetPage: number) => {
+      const maxIdx = Math.max(0, pageMetricsRef.current.totalPages - 1);
+      const clamped = Math.min(maxIdx, Math.max(0, targetPage));
+      setChapterPageIndex(clamped);
+      if (!readyToSaveRef.current) return;
+      const idx = currentChapterIndexRef.current;
+      const meta = getChapterMeta(idx);
+      const pct = Math.round(
+        ((idx + (clamped + 1) / Math.max(1, maxIdx + 1)) / totalChapters) * 100
+      );
+      scheduleProgressSave(
+        pct,
+        {
+          chapterIndex: idx,
+          chapterId: meta?.id,
+          scrollRatio: Number(
+            ((clamped + 1) / Math.max(1, maxIdx + 1)).toFixed(4)
+          ),
+          lastChapterTitle: meta?.title
+            ? `${meta?.title}（第 ${clamped + 1}/${maxIdx + 1} 页）`
+            : `第 ${clamped + 1} 页`,
+        },
+        300
+      );
+    },
+    [getChapterMeta, scheduleProgressSave, totalChapters]
+  );
+
+  const goToNextPage = useCallback(() => {
+    const curPage = chapterPageIndexRef.current;
+    const maxIdx = Math.max(0, pageMetricsRef.current.totalPages - 1);
+    if (curPage < maxIdx) {
+      goToPage(curPage + 1);
+      return;
+    }
+    if (currentChapterIndexRef.current < totalChapters - 1) {
+      jumpToChapter(currentChapterIndexRef.current + 1);
+    }
+  }, [goToPage, jumpToChapter, totalChapters]);
+
+  const goToPrevPage = useCallback(() => {
+    const curPage = chapterPageIndexRef.current;
+    if (curPage > 0) {
+      goToPage(curPage - 1);
+      return;
+    }
+    if (currentChapterIndexRef.current > 0) {
+      jumpToChapter(currentChapterIndexRef.current - 1);
+    }
+  }, [goToPage, jumpToChapter]);
+
   const jumpToMdHeading = useCallback(
     (headingId: string) => {
       setActiveMdHeadingId(headingId);
@@ -699,12 +897,27 @@ export function EbookReaderClient({
           setCurrentPdfPage(next);
           setPdfJumpTarget({ page: next, nonce: Date.now() });
         }
+      } else if (book.format === "MD") {
+        if (readingMode === "page") {
+          if (e.key === "ArrowLeft") {
+            goToPrevPage();
+          } else if (e.key === "ArrowRight") {
+            goToNextPage();
+          }
+        }
       } else if (
         book.format === "EPUB" ||
         book.format === "TXT" ||
-        book.format === "MOBI"
+        book.format === "MOBI" ||
+        book.format === "AZW3"
       ) {
-        if (e.key === "ArrowLeft") {
+        if (readingMode === "page") {
+          if (e.key === "ArrowLeft") {
+            goToPrevPage();
+          } else if (e.key === "ArrowRight") {
+            goToNextPage();
+          }
+        } else if (e.key === "ArrowLeft") {
           jumpToChapter(currentChapterIndexRef.current - 1);
         } else if (e.key === "ArrowRight") {
           jumpToChapter(currentChapterIndexRef.current + 1);
@@ -714,25 +927,7 @@ export function EbookReaderClient({
 
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [book.format, jumpToChapter]);
-
-  const activeChapter =
-    loadedChapters[currentChapterIndex] ?? chapters[0] ?? null;
-
-  const chapterBlocks = useMemo(
-    () =>
-      book.format !== "PDF"
-        ? splitChapterHtmlBlocks(activeChapter?.html ?? "")
-        : null,
-    [activeChapter?.html, book.format]
-  );
-
-  const displayedHtml = useMemo(() => {
-    if (book.format === "PDF") return "";
-    const fullHtml = activeChapter?.html ?? "";
-    if (!chapterBlocks) return fullHtml;
-    return chapterBlocks.slice(0, visibleBlockCount).join("\n");
-  }, [activeChapter?.html, book.format, chapterBlocks, visibleBlockCount]);
+  }, [book.format, goToNextPage, goToPrevPage, jumpToChapter, readingMode]);
 
   const chapterHasHeading = useMemo(
     () => /<h[12]\b/i.test(displayedHtml),
@@ -1082,7 +1277,9 @@ export function EbookReaderClient({
   }
 
   return (
-    <div className={`flex h-screen flex-col overflow-hidden ${themeCfg.pageBg}`}>
+    <div
+      className={`ebook-reader-viewport flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden ${themeCfg.pageBg}`}
+    >
       {/* Top Reader Bar */}
       <header
         className={`z-30 flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4 ${themeCfg.barBg} ${themeCfg.border}`}
@@ -1154,6 +1351,34 @@ export function EbookReaderClient({
               >
                 行距 {lineHeight}
               </button>
+
+              {/* Reading Mode Switcher (Scroll / Page-Turn) */}
+              <div
+                role="group"
+                aria-label="阅读模式切换"
+                className="inline-flex items-center gap-0.5 rounded-lg border border-current/10 p-0.5"
+              >
+                <button
+                  type="button"
+                  aria-pressed={readingMode === "scroll"}
+                  onClick={() => changeReadingMode("scroll")}
+                  className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                    readingMode === "scroll" ? themeCfg.activeBtn : themeCfg.idleBtn
+                  }`}
+                >
+                  滚动
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={readingMode === "page"}
+                  onClick={() => changeReadingMode("page")}
+                  className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
+                    readingMode === "page" ? themeCfg.activeBtn : themeCfg.idleBtn
+                  }`}
+                >
+                  翻页
+                </button>
+              </div>
             </>
           )}
 
@@ -1172,6 +1397,20 @@ export function EbookReaderClient({
               </button>
             ))}
           </div>
+
+          {/* Share Book Button */}
+          <button
+            type="button"
+            onClick={() => {
+              setShareOpen(true);
+              setTocOpen(false);
+              setNotesOpen(false);
+            }}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
+          >
+            <Share2 className="h-3.5 w-3.5" />
+            <span>分享</span>
+          </button>
 
           {/* Quick Bookmark / Note / Drawer (Authenticated Users Only) */}
           {isAuthenticated && (
@@ -1353,7 +1592,7 @@ export function EbookReaderClient({
         )}
 
         {/* Reading Surface */}
-        <main className="relative min-w-0 flex-1 overflow-hidden">
+        <main className="relative flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
           {book.format === "PDF" ? (
             <PdfCanvasReader
               fileUrl={fileUrl}
@@ -1362,11 +1601,132 @@ export function EbookReaderClient({
               jumpTarget={pdfJumpTarget}
               onPageChange={handlePdfPageChange}
             />
+          ) : readingMode === "page" ? (
+            <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-8 sm:py-6">
+              <article
+                data-testid="paginated-reader-article"
+                className={`mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col overflow-hidden rounded-2xl p-5 sm:p-10 ${themeCfg.proseSurface}`}
+              >
+                {/* Compact Page Header */}
+                <div
+                  className={`mb-4 flex shrink-0 items-center justify-between gap-3 border-b pb-3 text-xs ${themeCfg.border} ${themeCfg.muted}`}
+                >
+                  <span className="truncate font-medium">
+                    {book.format === "MD"
+                      ? book.title
+                      : `第 ${currentChapterIndex + 1} / ${totalChapters} 章 · ${activeChapter?.title ?? ""}`}
+                  </span>
+                  <span
+                    data-testid="paginated-page-indicator"
+                    className="shrink-0 font-semibold"
+                  >
+                    第 {chapterPageIndex + 1} / {pageMetrics.totalPages} 页
+                  </span>
+                </div>
+
+                {/* Fixed-height Multi-column Pagination Viewport */}
+                <div
+                  ref={paginatedViewportRef}
+                  onClick={(e) => {
+                    const sel = window.getSelection()?.toString().trim() ?? "";
+                    if (sel) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+                    if (relX <= 0.28) {
+                      goToPrevPage();
+                    } else if (relX >= 0.72) {
+                      goToNextPage();
+                    }
+                  }}
+                  className="relative min-h-0 flex-1 overflow-hidden select-text"
+                >
+                  {loadingChapter ? (
+                    <div
+                      role="status"
+                      className={`flex h-full items-center justify-center text-sm ${themeCfg.muted}`}
+                    >
+                      正在加载第 {currentChapterIndex + 1} 节内容...
+                    </div>
+                  ) : chapterLoadError ? (
+                    <div className="flex h-full flex-col items-center justify-center gap-3 text-center">
+                      <p className="text-sm text-rose-600">{chapterLoadError}</p>
+                      <button
+                        type="button"
+                        onClick={() => jumpToChapter(currentChapterIndex)}
+                        className={`rounded-lg px-4 py-2 text-xs font-medium ${themeCfg.activeBtn}`}
+                      >
+                        重试加载
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      ref={paginatedContentRef}
+                      className="ebook-prose ebook-paginate-prose font-serif transition-transform duration-200 ease-out"
+                      style={{
+                        width: `${pageMetrics.pageWidth}px`,
+                        height: `${pageMetrics.pageHeight}px`,
+                        columnWidth: `${pageMetrics.pageWidth}px`,
+                        columnGap: `${pageMetrics.pageGap}px`,
+                        transform: `translateX(-${
+                          chapterPageIndex *
+                          (pageMetrics.pageWidth + pageMetrics.pageGap)
+                        }px)`,
+                        fontSize: `${fontSize}px`,
+                        lineHeight,
+                      }}
+                      dangerouslySetInnerHTML={{
+                        __html:
+                          displayedHtml ||
+                          "<p>此电子书暂无正文内容。</p>",
+                      }}
+                    />
+                  )}
+                </div>
+
+                {/* Fixed Page-Turn Footer Bar */}
+                <div
+                  className={`mt-4 flex shrink-0 items-center justify-between gap-3 border-t pt-3 ${themeCfg.border}`}
+                >
+                  <button
+                    type="button"
+                    disabled={
+                      loadingChapter ||
+                      (chapterPageIndex === 0 &&
+                        (book.format === "MD" || currentChapterIndex <= 0))
+                    }
+                    onClick={goToPrevPage}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
+                  >
+                    <ChevronLeft className="h-4 w-4" />
+                    <span>上一页</span>
+                  </button>
+
+                  <span className={`text-xs ${themeCfg.muted}`}>
+                    支持键盘 ← / → 或点击左右边缘翻页
+                  </span>
+
+                  <button
+                    type="button"
+                    disabled={
+                      loadingChapter ||
+                      (chapterPageIndex >= pageMetrics.totalPages - 1 &&
+                        (book.format === "MD" ||
+                          currentChapterIndex >= totalChapters - 1))
+                    }
+                    onClick={goToNextPage}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
+                  >
+                    <span>下一页</span>
+                    <ChevronRight className="h-4 w-4" />
+                  </button>
+                </div>
+              </article>
+            </div>
           ) : (
             <div
               ref={scrollContainerRef}
               onScroll={handleContentScroll}
-              className="h-full overflow-y-auto px-4 py-6 sm:px-8 sm:py-8"
+              className="h-full min-h-0 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6"
             >
               <article
                 className={`mx-auto max-w-3xl rounded-2xl px-6 py-8 sm:px-12 sm:py-10 ${themeCfg.proseSurface}`}
@@ -1680,6 +2040,9 @@ export function EbookReaderClient({
           </>
         )}
       </div>
+      {shareOpen && (
+        <BookShareModal book={book} onClose={() => setShareOpen(false)} />
+      )}
     </div>
   );
 }

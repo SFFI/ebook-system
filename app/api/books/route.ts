@@ -13,7 +13,7 @@ import {
   computeBufferFingerprint,
   computeBufferHash,
 } from "@/lib/import-scanner";
-import { parseEbookBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
+import { parseEbookBuffer, parseMobiBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
 import {
   deleteBookFile,
   deleteCoverFile,
@@ -150,7 +150,7 @@ export async function POST(request: Request) {
   const fileEntry = formData.get("file");
   if (!(fileEntry instanceof File) || fileEntry.size === 0) {
     return NextResponse.json(
-      { error: "请上传电子书文件（支持 EPUB、TXT、PDF、MD、MOBI）" },
+      { error: "请上传电子书文件（支持 EPUB、TXT、PDF、MD、MOBI、AZW3）" },
       { status: 400 }
     );
   }
@@ -165,7 +165,7 @@ export async function POST(request: Request) {
 
   if (!inferredFormat) {
     return NextResponse.json(
-      { error: "不支持的电子书格式，请上传 .epub、.txt、.pdf、.md 或 .mobi 文件" },
+      { error: "不支持的电子书格式，请上传 .epub、.txt、.pdf、.md、.mobi 或 .azw3 文件" },
       { status: 400 }
     );
   }
@@ -210,6 +210,12 @@ export async function POST(request: Request) {
         path.extname(fileEntry.name)
       );
       parsedMeta = parseTxtMetadataOnly(fileBuffer, fallbackName);
+    } else if (inferredFormat === "AZW3") {
+      const parsed = await parseMobiBuffer(fileBuffer, undefined, "AZW3");
+      parsedMeta = parsed.metadata ?? {
+        title: parsed.title !== "未命名 AZW3" ? parsed.title : undefined,
+        author: parsed.author !== "未知作者" ? parsed.author : undefined,
+      };
     } else {
       const parsed = await parseEbookBuffer(inferredFormat, fileBuffer);
       parsedMeta = parsed.metadata ?? {

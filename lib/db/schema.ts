@@ -58,7 +58,7 @@ CREATE TABLE IF NOT EXISTS books (
   publisher TEXT,
   publish_date TEXT,
   isbn TEXT,
-  format TEXT NOT NULL CHECK (format IN ('EPUB', 'TXT', 'PDF', 'MD', 'MOBI')),
+  format TEXT NOT NULL CHECK (format IN ('EPUB', 'TXT', 'PDF', 'MD', 'MOBI', 'AZW3')),
   read_status TEXT NOT NULL DEFAULT 'UNREAD' CHECK (read_status IN ('UNREAD', 'READING', 'READ', 'SHELVED')),
   tags_json TEXT NOT NULL DEFAULT '[]',
   category_id INTEGER,
@@ -79,6 +79,7 @@ CREATE TABLE IF NOT EXISTS books (
   publish_reviewed_by INTEGER,
   publish_reviewed_at TEXT,
   publish_review_note TEXT,
+  share_token TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL,
@@ -148,4 +149,10 @@ CREATE TABLE IF NOT EXISTS reading_notes (
 );
 
 CREATE INDEX IF NOT EXISTS idx_reading_notes_user_book ON reading_notes(user_id, book_id);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
 `;
