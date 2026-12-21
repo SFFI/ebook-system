@@ -359,18 +359,24 @@ describe("Enhancements v2: AZW3, Share Links, Default Scan Directory, WeRead/Dou
         );
       }
       if (url.includes("book.douban.com/subject/2567698")) {
+        // Mirrors real Douban markup: colons outside the label span, padded
+        // rating value, votes on v:votes span without parentheses.
         return new Response(
           `<html><head><script type="application/ld+json">{"name":"三体","isbn":"9787536692930","author":[{"name":"刘慈欣"}]}</script></head>
            <body>
              <h1><span property="v:itemreviewed">三体：地球往事</span></h1>
              <div id="info">
-               <span class="pl">作者:</span> <a>刘慈欣</a><br/>
-               <span class="pl">出版社:</span> 重庆出版社<br/>
-               <span class="pl">出版年:</span> 2008-1<br/>
-               <span class="pl">ISBN:</span> 9787536692930<br/>
+               <span class="pl"> 作者</span>: <a href="https://search.douban.com/book/subject_search?search_text=刘慈欣">刘慈欣</a><br/>
+               <span class="pl"> 出版社</span>: 重庆出版社<br/>
+               <span class="pl"> 出版年</span>: 2008-1<br/>
+               <span class="pl"> ISBN</span>: 9787536692930<br/>
              </div>
-             <strong class="ll rating_num">8.9</strong>
-             <span class="pl">(450000人评价)</span>
+             <div class="rating_wrap">
+               <strong class="ll rating_num" property="v:average"> 8.9 </strong>
+               <div class="rating_sum">
+                 <a href="comments" class="rating_people"><span property="v:votes">450000</span>人评价</a>
+               </div>
+             </div>
              <div class="related_info"><div class="intro"><p>文化大革命如火如荼进行的同时...<script>bad()</script></p></div></div>
              <div id="mainpic"><img src="https://img3.doubanio.com/view/subject/l/public/s2768378.jpg"/></div>
            </body></html>`,

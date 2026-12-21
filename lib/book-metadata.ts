@@ -256,7 +256,7 @@ export async function searchWeReadBooks(
 
 function extractDoubanField(infoHtml: string, label: string): string | null {
   const regex = new RegExp(
-    `<span[^>]*class=["'][^"']*pl[^"']*["'][^>]*>\\s*${label}\\s*:?\\s*<\\/span>([\\s\\S]*?)(?:<br\\s*\\/?>|$)`,
+    `<span[^>]*class=["'][^"']*pl[^"']*["'][^>]*>\\s*${label}\\s*:?\\s*<\\/span>\\s*:?\\s*([\\s\\S]*?)(?:<br\\s*\\/?>|$)`,
     "i"
   );
   const m = regex.exec(infoHtml);
@@ -335,8 +335,10 @@ export function parseDoubanSubjectHtml(
     fallback?.author?.trim() ||
     "未知作者";
 
+  // Real Douban markup pads the value with whitespace:
+  // <strong class="ll rating_num" property="v:average"> 8.9 </strong>
   const ratingMatch =
-    /<strong[^>]*class=["'][^"']*rating_num[^"']*["'][^>]*>([\d.]+)<\/strong>/i.exec(
+    /<strong[^>]*class=["'][^"']*rating_num[^"']*["'][^>]*>\s*([\d.]+)\s*<\/strong>/i.exec(
       html
     );
   const rating =
@@ -344,10 +346,11 @@ export function parseDoubanSubjectHtml(
       ? Math.min(10, Math.max(0, Number(Number(ratingMatch[1]).toFixed(1))))
       : null;
 
+  // Real Douban markup puts votes on a span inside an <a class="rating_people">
+  // without parentheses: <span property="v:votes">520107</span>人评价
   const ratingCountMatch =
-    /<span[^>]*class=["'][^"']*rating_people[^"']*["'][^>]*>[\s\S]*?\((\d+)人评价\)/i.exec(
-      html
-    ) ?? /\((\d+)人评价\)/.exec(html);
+    /property=["']v:votes["'][^>]*>(\d+)<\/span>\s*人评价/i.exec(html) ??
+    /\((\d+)\s*人评价\)/.exec(html);
   const ratingCount = ratingCountMatch?.[1] ? Number(ratingCountMatch[1]) : null;
 
   let summary: string | null = null;
