@@ -15,6 +15,7 @@ interface AdminBooksPageProps {
     q?: string;
     format?: string;
     visibility?: string;
+    review?: string;
     categoryId?: string;
     seriesId?: string;
     create?: string;
@@ -75,6 +76,7 @@ export default async function AdminBooksPage({
         q: sp.q ?? "",
         format: sp.format ?? "",
         visibility: sp.visibility ?? "",
+        review: sp.review ?? "",
         categoryId: initialCategoryId,
         openCreateModal: sp.create === "1",
       }}

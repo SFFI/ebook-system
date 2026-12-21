@@ -126,7 +126,7 @@ export function listCategoriesForUser(
     }
   }
 
-  const flat: FlatCategoryItem[] = cats.map((c) => ({
+  const allFlat: FlatCategoryItem[] = cats.map((c) => ({
     id: c.id,
     name: c.name,
     slug: c.slug,
@@ -136,6 +136,32 @@ export function listCategoriesForUser(
     bookCount: countByCategory.get(c.id) ?? 0,
     createdAt: c.created_at,
   }));
+
+  let flat = allFlat;
+  if (user.role !== "ADMIN") {
+    const childrenMap = new Map<number, number[]>();
+    for (const item of allFlat) {
+      if (item.parentId !== null) {
+        const list = childrenMap.get(item.parentId) ?? [];
+        list.push(item.id);
+        childrenMap.set(item.parentId, list);
+      }
+    }
+    const directCountMap = new Map(allFlat.map((f) => [f.id, f.bookCount]));
+    const memo = new Map<number, number>();
+    const subtreeCount = (id: number, visited = new Set<number>()): number => {
+      if (memo.has(id)) return memo.get(id)!;
+      if (visited.has(id)) return 0;
+      visited.add(id);
+      let sum = directCountMap.get(id) ?? 0;
+      for (const childId of childrenMap.get(id) ?? []) {
+        sum += subtreeCount(childId, visited);
+      }
+      memo.set(id, sum);
+      return sum;
+    };
+    flat = allFlat.filter((item) => subtreeCount(item.id) > 0);
+  }
 
   const nodeMap = new Map<number, CategoryTreeNode>();
   for (const item of flat) {

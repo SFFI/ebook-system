@@ -50,6 +50,7 @@ CREATE TABLE IF NOT EXISTS series (
 
 CREATE TABLE IF NOT EXISTS books (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
+  public_id TEXT,
   title TEXT NOT NULL,
   subtitle TEXT,
   author TEXT NOT NULL,
@@ -72,11 +73,19 @@ CREATE TABLE IF NOT EXISTS books (
   cover_source TEXT NOT NULL DEFAULT 'GENERATED' CHECK (cover_source IN ('UPLOAD', 'EPUB', 'GENERATED')),
   visibility TEXT NOT NULL DEFAULT 'PUBLIC' CHECK (visibility IN ('PUBLIC', 'RESTRICTED', 'PRIVATE')),
   uploaded_by INTEGER,
+  publish_request_status TEXT NOT NULL DEFAULT 'NONE' CHECK (publish_request_status IN ('NONE', 'PENDING', 'APPROVED', 'REJECTED')),
+  publish_requested_by INTEGER,
+  publish_requested_at TEXT,
+  publish_reviewed_by INTEGER,
+  publish_reviewed_at TEXT,
+  publish_review_note TEXT,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL,
   FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE SET NULL,
-  FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
+  FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (publish_requested_by) REFERENCES users(id) ON DELETE SET NULL,
+  FOREIGN KEY (publish_reviewed_by) REFERENCES users(id) ON DELETE SET NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_books_category_id ON books(category_id);

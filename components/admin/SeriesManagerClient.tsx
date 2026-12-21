@@ -3,6 +3,8 @@
 import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  ArrowDown,
+  ArrowUp,
   CheckCircle2,
   Edit3,
   ExternalLink,
@@ -86,8 +88,8 @@ export function SeriesManagerClient({
   const [volumesLoading, setVolumesLoading] = useState(false);
   const [volumeBusyId, setVolumeBusyId] = useState<number | null>(null);
   const [volumeError, setVolumeError] = useState<string | null>(null);
-  const [addBookId, setAddBookId] = useState<string>("");
-  const [addOrder, setAddOrder] = useState<string>("1");
+  const [selectedAddIds, setSelectedAddIds] = useState<number[]>([]);
+  const [startOrder, setStartOrder] = useState<string>("1");
   const [addBookSearch, setAddBookSearch] = useState("");
   const [addingBook, setAddingBook] = useState(false);
 
@@ -297,7 +299,8 @@ export function SeriesManagerClient({
         }
       }
       setVolumeOrderDrafts(drafts);
-      setAddOrder(String(maxOrder + 1));
+      setStartOrder(String(maxOrder + 1));
+      setSelectedAddIds([]);
     } catch {
       setVolumeError("网络请求失败，请稍后重试");
     } finally {
@@ -309,8 +312,8 @@ export function SeriesManagerClient({
     setManagingSeries(s);
     setVolumes([]);
     setVolumeOrderDrafts({});
-    setAddBookId("");
-    setAddOrder("1");
+    setSelectedAddIds([]);
+    setStartOrder("1");
     setAddBookSearch("");
     setVolumeError(null);
     loadSeriesDetail(s.id);
@@ -379,41 +382,77 @@ export function SeriesManagerClient({
     }
   };
 
-  const handleAddBookToSeries = async (e: React.FormEvent) => {
+  const booksById = useMemo(
+    () => new Map(allBooks.map((b) => [b.id, b])),
+    [allBooks]
+  );
+
+  const parsedStartOrder = useMemo(() => {
+    const n = Number(startOrder);
+    return Number.isInteger(n) && n >= 1 ? n : null;
+  }, [startOrder]);
+
+  const toggleSelectBook = (bookId: number) => {
+    setSelectedAddIds((prev) =>
+      prev.includes(bookId)
+        ? prev.filter((id) => id !== bookId)
+        : [...prev, bookId]
+    );
+  };
+
+  const moveSelectedBook = (index: number, delta: -1 | 1) => {
+    setSelectedAddIds((prev) => {
+      const target = index + delta;
+      if (index < 0 || index >= prev.length || target < 0 || target >= prev.length) {
+        return prev;
+      }
+      const next = [...prev];
+      const [moved] = next.splice(index, 1);
+      next.splice(target, 0, moved);
+      return next;
+    });
+  };
+
+  const handleAddBooksToSeries = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!managingSeries) return;
-    const targetId = Number(addBookId);
-    const orderNum = Number(addOrder);
-    if (!Number.isInteger(targetId) || targetId <= 0) {
-      setVolumeError("请先选择要加入的书籍");
+    if (selectedAddIds.length === 0) {
+      setVolumeError("请先勾选至少一本要加入丛书的书籍");
       return;
     }
-    if (!Number.isInteger(orderNum) || orderNum < 1) {
-      setVolumeError("卷序必须为大于等于 1 的整数");
+    const baseOrder = Number(startOrder);
+    if (!Number.isInteger(baseOrder) || baseOrder < 1) {
+      setVolumeError("起始卷序必须为大于等于 1 的整数");
       return;
     }
 
     setAddingBook(true);
     setVolumeError(null);
     try {
-      const res = await fetch(`/api/books/${targetId}`, {
-        method: "PATCH",
+      const payload = {
+        items: selectedAddIds.map((bookId, idx) => ({
+          bookId,
+          seriesOrder: baseOrder + idx,
+        })),
+      };
+      const res = await fetch(`/api/series/${managingSeries.id}/volumes`, {
+        method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          seriesId: managingSeries.id,
-          seriesOrder: orderNum,
-        }),
+        body: JSON.stringify(payload),
       });
-      const data = (await res.json()) as { book?: BookItem; error?: string };
+      const data = (await res.json()) as {
+        updatedCount?: number;
+        error?: string;
+      };
       if (!res.ok) {
-        setVolumeError(data.error || "加入丛书失败");
+        setVolumeError(data.error || "批量加入丛书失败");
         return;
       }
-      setAddBookId("");
+      const count = selectedAddIds.length;
       await Promise.all([loadSeriesDetail(managingSeries.id), refreshAll()]);
       setToast({
         type: "success",
-        message: `已将《${data.book?.title ?? ""}》加入丛书（第 ${orderNum} 卷）`,
+        message: `已按添加顺序将 ${count} 本书籍加入《${managingSeries.title}》（第 ${baseOrder}–${baseOrder + count - 1} 卷）`,
       });
     } catch {
       setVolumeError("网络请求失败，请稍后重试");
@@ -521,19 +560,31 @@ export function SeriesManagerClient({
               className="flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs transition hover:border-indigo-200 hover:shadow-md"
             >
               <div className="flex items-start gap-4">
-                <CoverArt
-                  title={s.title}
-                  author={s.publisher ?? "丛书系列"}
-                  coverUrl={s.coverUrl}
-                  seed={`series-${s.id}`}
-                  className="h-36 w-26 shrink-0 rounded-lg"
-                />
+                <div
+                  className="h-36 w-24 shrink-0 overflow-hidden rounded-lg"
+                  style={{ width: "6rem" }}
+                >
+                  <CoverArt
+                    title={s.title}
+                    author={s.publisher ?? "丛书系列"}
+                    coverUrl={s.coverUrl}
+                    seed={`series-${s.id}`}
+                    titleLines={1}
+                    className="h-full w-full rounded-lg"
+                  />
+                </div>
                 <div className="min-w-0 flex-1 space-y-1.5">
-                  <h3 className="line-clamp-2 text-base font-bold text-slate-900">
+                  <h3
+                    title={s.title}
+                    className="line-clamp-2 break-all text-base font-bold text-slate-900"
+                  >
                     {s.title}
                   </h3>
                   <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-500">
+                    <span
+                      title={s.slug}
+                      className="max-w-[160px] truncate rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-500"
+                    >
                       {s.slug}
                     </span>
                     <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[11px] font-medium text-indigo-700">
@@ -543,11 +594,14 @@ export function SeriesManagerClient({
                     </span>
                   </div>
                   {s.publisher && (
-                    <div className="text-xs text-slate-500">
+                    <div
+                      title={s.publisher}
+                      className="truncate text-xs text-slate-500"
+                    >
                       出版社：{s.publisher}
                     </div>
                   )}
-                  <p className="line-clamp-3 text-xs leading-relaxed text-slate-600">
+                  <p className="line-clamp-3 break-words text-xs leading-relaxed text-slate-600">
                     {s.description || "暂无丛书简介"}
                   </p>
                 </div>
@@ -894,7 +948,7 @@ export function SeriesManagerClient({
                               {busy ? "保存中..." : "保存卷序"}
                             </button>
                             <Link
-                              href={`/read/${vol.id}`}
+                              href={`/read/${vol.publicId}`}
                               className="inline-flex items-center gap-1 rounded-md border border-slate-200 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50"
                             >
                               <ExternalLink className="h-3 w-3" />
@@ -916,75 +970,214 @@ export function SeriesManagerClient({
                 )}
               </div>
 
-              {/* Add Book to Series */}
+              {/* Add Books to Series (Multi-Select by Click Order) */}
               <form
-                onSubmit={handleAddBookToSeries}
-                className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4"
+                onSubmit={handleAddBooksToSeries}
+                className="space-y-3.5 rounded-xl border border-slate-200 bg-slate-50/80 p-4"
               >
-                <div className="text-xs font-semibold text-slate-800">
-                  添加书籍加入本丛书
-                </div>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4">
-                  <div className="sm:col-span-2">
-                    <label
-                      htmlFor="add-book-select"
-                      className="mb-1 block text-[11px] font-medium text-slate-600"
-                    >
-                      选择书籍
-                    </label>
-                    <select
-                      id="add-book-select"
-                      value={addBookId}
-                      onChange={(e) => setAddBookId(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
-                    >
-                      <option value="">-- 请选择未归属或其他书籍 --</option>
-                      {addableBooks.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          {b.seriesId === null
-                            ? `[未归丛书] ${b.title} - ${b.author}`
-                            : `[原丛书：${b.seriesTitle}] ${b.title}`}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
+                    <div className="text-xs font-semibold text-slate-800">
+                      多选添加书籍（按勾选顺序自动确定卷序）
+                    </div>
+                    <p className="mt-0.5 text-[11px] text-slate-500">
+                      依次勾选书籍，系统将按勾选先后顺序从「起始卷序」开始递增编号
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
                     <label
-                      htmlFor="add-book-order"
-                      className="mb-1 block text-[11px] font-medium text-slate-600"
+                      htmlFor="add-book-start-order"
+                      className="text-[11px] font-medium text-slate-600"
                     >
-                      设定卷序
+                      起始卷序
                     </label>
                     <input
-                      id="add-book-order"
+                      id="add-book-start-order"
                       type="number"
                       min="1"
                       step="1"
-                      value={addOrder}
-                      onChange={(e) => setAddOrder(e.target.value)}
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-indigo-500 focus:outline-none"
+                      value={startOrder}
+                      onChange={(e) => setStartOrder(e.target.value)}
+                      className="w-20 rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs focus:border-indigo-500 focus:outline-none"
                     />
                   </div>
-                  <div className="flex items-end">
-                    <button
-                      type="submit"
-                      disabled={addingBook || !addBookId}
-                      className="w-full rounded-lg bg-indigo-600 px-3 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-                    >
-                      {addingBook ? "加入中..." : "加入本丛书"}
-                    </button>
-                  </div>
                 </div>
-                <div className="relative">
-                  <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
-                  <input
-                    type="text"
-                    value={addBookSearch}
-                    onChange={(e) => setAddBookSearch(e.target.value)}
-                    placeholder="快速筛选下拉书籍（输入书名或作者）..."
-                    aria-label="筛选可加入丛书的书籍"
-                    className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-indigo-500 focus:outline-none"
-                  />
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="relative flex-1 min-w-[200px]">
+                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+                    <input
+                      type="text"
+                      value={addBookSearch}
+                      onChange={(e) => setAddBookSearch(e.target.value)}
+                      placeholder="搜索可加入丛书的书籍（输入书名或作者）..."
+                      aria-label="筛选可加入丛书的书籍"
+                      className="w-full rounded-lg border border-slate-200 bg-white py-1.5 pl-8 pr-3 text-xs focus:border-indigo-500 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSelectedAddIds((prev) => {
+                        const existing = new Set(prev);
+                        const next = [...prev];
+                        for (const b of addableBooks) {
+                          if (!existing.has(b.id)) {
+                            existing.add(b.id);
+                            next.push(b.id);
+                          }
+                        }
+                        return next;
+                      })
+                    }
+                    disabled={addableBooks.length === 0}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    全选当前结果
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedAddIds([])}
+                    disabled={selectedAddIds.length === 0}
+                    className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:bg-slate-50 disabled:opacity-50"
+                  >
+                    清空已选 ({selectedAddIds.length})
+                  </button>
+                </div>
+
+                {selectedAddIds.length > 0 && (
+                  <div className="space-y-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 p-2.5">
+                    <div className="text-[11px] font-semibold text-indigo-900">
+                      已选顺序预览（{selectedAddIds.length} 本，可微调顺序或取消）
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {selectedAddIds.map((bookId, idx) => {
+                        const book = booksById.get(bookId);
+                        if (!book) return null;
+                        const volNum =
+                          parsedStartOrder !== null
+                            ? parsedStartOrder + idx
+                            : idx + 1;
+                        return (
+                          <span
+                            key={bookId}
+                            className="inline-flex items-center gap-1 rounded-md border border-indigo-200 bg-white px-2 py-1 text-[11px] text-slate-700 shadow-2xs"
+                          >
+                            <span className="font-semibold text-indigo-700">
+                              第{volNum}卷
+                            </span>
+                            <span className="max-w-[140px] truncate">
+                              {book.title}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => moveSelectedBook(idx, -1)}
+                              disabled={idx === 0}
+                              aria-label={`上移《${book.title}》`}
+                              className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                            >
+                              <ArrowUp className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveSelectedBook(idx, 1)}
+                              disabled={idx === selectedAddIds.length - 1}
+                              aria-label={`下移《${book.title}》`}
+                              className="rounded p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 disabled:opacity-30"
+                            >
+                              <ArrowDown className="h-3 w-3" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => toggleSelectBook(bookId)}
+                              aria-label={`取消选择《${book.title}》`}
+                              className="rounded p-0.5 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                            >
+                              <X className="h-3 w-3" />
+                            </button>
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <div className="max-h-56 space-y-1.5 overflow-y-auto rounded-lg border border-slate-200 bg-white p-2">
+                  {addableBooks.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-slate-400">
+                      暂无可添加的其他书籍
+                    </p>
+                  ) : (
+                    addableBooks.map((b) => {
+                      const orderIdx = selectedAddIds.indexOf(b.id);
+                      const checked = orderIdx !== -1;
+                      const pendingOrder =
+                        checked && parsedStartOrder !== null
+                          ? parsedStartOrder + orderIdx
+                          : null;
+                      return (
+                        <label
+                          key={b.id}
+                          className={`flex cursor-pointer items-center gap-2.5 rounded-lg border px-2.5 py-2 text-xs transition ${
+                            checked
+                              ? "border-indigo-300 bg-indigo-50/70 text-indigo-950"
+                              : "border-transparent hover:border-slate-200 hover:bg-slate-50"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleSelectBook(b.id)}
+                            aria-label={`选择加入丛书：${b.title}`}
+                            className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                          />
+                          <CoverArt
+                            title={b.title}
+                            author={b.author}
+                            coverUrl={b.coverUrl}
+                            seed={b.id}
+                            className="h-9 w-7 shrink-0 rounded"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate font-medium text-slate-900">
+                              {b.title}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
+                              <span>{b.author}</span>
+                              <span>{b.format}</span>
+                              {b.seriesId !== null && (
+                                <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] text-amber-700">
+                                  原丛书：{b.seriesTitle}
+                                </span>
+                              )}
+                            </div>
+                          </div>
+                          {checked && pendingOrder !== null && (
+                            <span className="shrink-0 rounded-full bg-indigo-600 px-2 py-0.5 text-[11px] font-semibold text-white">
+                              第 {pendingOrder} 卷
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-1">
+                  <span className="text-[11px] text-slate-500">
+                    {selectedAddIds.length > 0 && parsedStartOrder !== null
+                      ? `将按勾选顺序设置为第 ${parsedStartOrder}–${parsedStartOrder + selectedAddIds.length - 1} 卷`
+                      : "勾选书籍后按添加顺序自动编号卷序"}
+                  </span>
+                  <button
+                    type="submit"
+                    disabled={addingBook || selectedAddIds.length === 0}
+                    className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  >
+                    {addingBook
+                      ? "批量加入中..."
+                      : `加入本丛书（已选 ${selectedAddIds.length} 本）`}
+                  </button>
                 </div>
               </form>
             </div>

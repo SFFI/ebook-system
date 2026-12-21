@@ -1,42 +1,23 @@
 "use client";
 
 import React, { useState } from "react";
-import { BookOpen, KeyRound, Shield, Sparkles, User } from "lucide-react";
+import Link from "next/link";
+import { BookOpen, KeyRound } from "lucide-react";
 
 interface LoginFormProps {
   nextPath: string;
 }
-
-const DEMO_ACCOUNTS = [
-  {
-    label: "管理员 (admin)",
-    roleDesc: "全量权限与后台管理",
-    username: "admin",
-    password: "admin123",
-    icon: Shield,
-  },
-  {
-    label: "读者一 (reader1)",
-    roleDesc: "公开 + 读者一专属书籍",
-    username: "reader1",
-    password: "reader123",
-    icon: User,
-  },
-  {
-    label: "读者二 (reader2)",
-    roleDesc: "公开 + 读者二专属书籍",
-    username: "reader2",
-    password: "reader123",
-    icon: BookOpen,
-  },
-];
 
 export function LoginForm({ nextPath }: LoginFormProps) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
-  const [showDemo, setShowDemo] = useState(true);
+
+  const registerHref =
+    nextPath && nextPath !== "/"
+      ? `/register?next=${encodeURIComponent(nextPath)}`
+      : "/register";
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -51,7 +32,6 @@ export function LoginForm({ nextPath }: LoginFormProps) {
       });
       const data = (await res.json().catch(() => ({}))) as {
         error?: string;
-        user?: { role?: string };
       };
 
       if (!res.ok) {
@@ -141,51 +121,14 @@ export function LoginForm({ nextPath }: LoginFormProps) {
         </button>
       </form>
 
-      <div className="mt-6 border-t border-slate-100 pt-5">
-        <button
-          type="button"
-          onClick={() => setShowDemo((prev) => !prev)}
-          className="flex w-full items-center justify-between text-xs font-medium text-slate-500 hover:text-slate-800"
+      <div className="mt-6 border-t border-slate-100 pt-5 text-center text-sm text-slate-500">
+        还没有账号？{" "}
+        <Link
+          href={registerHref}
+          className="font-medium text-indigo-600 hover:text-indigo-700 hover:underline"
         >
-          <span className="inline-flex items-center gap-1.5">
-            <Sparkles className="h-3.5 w-3.5 text-amber-500" />
-            演示账号快捷填充
-          </span>
-          <span>{showDemo ? "收起" : "展开"}</span>
-        </button>
-
-        {showDemo && (
-          <div className="mt-3 grid grid-cols-1 gap-2">
-            {DEMO_ACCOUNTS.map((acc) => {
-              const Icon = acc.icon;
-              const selected = username === acc.username && password === acc.password;
-              return (
-                <button
-                  key={acc.username}
-                  type="button"
-                  onClick={() => {
-                    setUsername(acc.username);
-                    setPassword(acc.password);
-                    setError(null);
-                  }}
-                  className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition-colors ${
-                    selected
-                      ? "border-indigo-300 bg-indigo-50/80 text-indigo-900"
-                      : "border-slate-200 bg-slate-50/70 text-slate-700 hover:border-slate-300 hover:bg-slate-100/80"
-                  }`}
-                >
-                  <span className="flex items-center gap-2 font-medium">
-                    <Icon className="h-3.5 w-3.5 text-slate-500" />
-                    <span>{acc.label}</span>
-                  </span>
-                  <span className="text-[11px] text-slate-400">
-                    {acc.roleDesc}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-        )}
+          立即注册
+        </Link>
       </div>
     </div>
   );

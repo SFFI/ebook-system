@@ -32,7 +32,8 @@ function buildJumpHref(note: ReadingNoteItem): string {
     params.set("page", String(note.location.pageNumber));
   }
   const qs = params.toString();
-  return qs ? `/read/${note.bookId}?${qs}` : `/read/${note.bookId}`;
+  const key = note.bookPublicId || String(note.bookId);
+  return qs ? `/read/${key}?${qs}` : `/read/${key}`;
 }
 
 function formatLocation(note: ReadingNoteItem): string {
@@ -291,7 +292,7 @@ export function NotesHubClient({ initialNotes }: NotesHubClientProps) {
                     </div>
 
                     <Link
-                      href={`/books/${note.bookId}`}
+                      href={`/books/${note.bookPublicId || note.bookId}`}
                       className="mt-1.5 block truncate font-serif text-base font-bold text-slate-900 hover:text-indigo-700"
                     >
                       {note.bookTitle || `书籍 #${note.bookId}`}

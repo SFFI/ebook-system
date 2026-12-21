@@ -1,0 +1,14 @@
+node_modules
+.next
+.next-dev
+.git
+.worktrees
+data
+public/uploads/covers
+test-results
+playwright-report
+tests
+*.log
+*.tsbuildinfo
+.env
+.env*.local

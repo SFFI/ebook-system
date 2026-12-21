@@ -7,10 +7,7 @@ dist/
 *.log
 .env
 .env*.local
-data/*.db
-data/*.db-journal
-data/*.db-wal
-data/*.db-shm
+data/
 public/uploads/
 *.tsbuildinfo
 next-env.d.ts

@@ -4,8 +4,9 @@ import { BooksCatalogClient } from "@/components/client/BooksCatalogClient";
 import { toPublicUser } from "@/lib/auth";
 import { listBooksForUser } from "@/lib/books";
 import { listCategoriesForUser } from "@/lib/categories";
+import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 import { listSeriesForUser } from "@/lib/series";
-import { requirePageUser } from "@/lib/session";
+import { getPageUser } from "@/lib/session";
 import type { BookFormat } from "@/lib/types";
 import { BOOK_FORMATS } from "@/lib/types";
 
@@ -22,8 +23,10 @@ interface BooksPageProps {
 
 export default async function BooksPage({ searchParams }: BooksPageProps) {
   const params = await searchParams;
-  const user = await requirePageUser("/books");
-  const publicUser = toPublicUser(user);
+  const user = await getPageUser();
+  const isAuthenticated = user !== null;
+  const publicUser = user ? toPublicUser(user) : null;
+  const actor = user ?? PUBLIC_READER_ACTOR;
 
   const initialQuery = params.q?.trim() || "";
   const initialCategoryId =
@@ -44,7 +47,7 @@ export default async function BooksPage({ searchParams }: BooksPageProps) {
       ? Number(params.minRating)
       : null;
 
-  const initialResult = listBooksForUser(user, {
+  const initialResult = listBooksForUser(actor, {
     q: initialQuery || undefined,
     categoryId: initialCategoryId ?? undefined,
     seriesId: initialSeriesId ?? undefined,
@@ -54,8 +57,8 @@ export default async function BooksPage({ searchParams }: BooksPageProps) {
     sort: "recent",
   });
 
-  const { tree: categoryTree } = listCategoriesForUser(user);
-  const seriesList = listSeriesForUser(user);
+  const { tree: categoryTree } = listCategoriesForUser(actor);
+  const seriesList = listSeriesForUser(actor);
 
   return (
     <div className="min-h-screen bg-slate-50">
@@ -66,6 +69,7 @@ export default async function BooksPage({ searchParams }: BooksPageProps) {
           initialAllTags={initialResult.allTags}
           categoryTree={categoryTree}
           seriesList={seriesList}
+          isAuthenticated={isAuthenticated}
           initialFilters={{
             q: initialQuery,
             categoryId: initialCategoryId,

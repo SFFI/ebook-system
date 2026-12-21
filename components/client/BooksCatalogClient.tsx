@@ -1,16 +1,19 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ChevronRight,
   Filter,
   FolderOpen,
+  Layers,
   RotateCcw,
   Search,
   SlidersHorizontal,
   X,
 } from "lucide-react";
 import { BookCard } from "@/components/BookCard";
+import { SeriesCatalogCard } from "@/components/SeriesCatalogCard";
 import { BOOK_FORMATS } from "@/lib/types";
 import type { BookFormat, BookItem, CategoryTreeNode, ShelfStatus } from "@/lib/types";
 import type { SeriesSummary } from "@/lib/series";
@@ -32,6 +35,7 @@ interface BooksCatalogClientProps {
   categoryTree: CategoryTreeNode[];
   seriesList: SeriesSummary[];
   initialFilters: InitialFilters;
+  isAuthenticated?: boolean;
 }
 
 const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
@@ -57,6 +61,7 @@ export function BooksCatalogClient({
   categoryTree,
   seriesList,
   initialFilters,
+  isAuthenticated = true,
 }: BooksCatalogClientProps) {
   const [books, setBooks] = useState<BookItem[]>(initialBooks);
   const [allTags, setAllTags] = useState<string[]>(initialAllTags);
@@ -159,6 +164,77 @@ export function BooksCatalogClient({
     minRating !== null,
     Boolean(tag),
   ].filter(Boolean).length;
+
+  const seriesMetaById = useMemo(
+    () => new Map(seriesList.map((s) => [s.id, s])),
+    [seriesList]
+  );
+
+  const activeSeriesFilter = seriesId !== null ? seriesMetaById.get(seriesId) ?? null : null;
+
+  type CatalogEntry =
+    | { kind: "book"; key: string; book: BookItem }
+    | {
+        kind: "series";
+        key: string;
+        seriesId: number;
+        seriesTitle: string;
+        seriesMeta: SeriesSummary | null;
+        volumes: BookItem[];
+        totalAccessibleCount: number;
+      };
+
+  const catalogEntries = useMemo<CatalogEntry[]>(() => {
+    // When explicitly filtering to a single series in the sidebar, show its volumes directly
+    if (seriesId !== null) {
+      return books.map((book) => ({
+        kind: "book",
+        key: `book-${book.id}`,
+        book,
+      }));
+    }
+
+    const entries: CatalogEntry[] = [];
+    const seriesEntryMap = new Map<number, Extract<CatalogEntry, { kind: "series" }>>();
+
+    for (const book of books) {
+      if (book.seriesId === null) {
+        entries.push({ kind: "book", key: `book-${book.id}`, book });
+        continue;
+      }
+
+      let existing = seriesEntryMap.get(book.seriesId);
+      if (!existing) {
+        const meta = seriesMetaById.get(book.seriesId) ?? null;
+        existing = {
+          kind: "series",
+          key: `series-${book.seriesId}`,
+          seriesId: book.seriesId,
+          seriesTitle: book.seriesTitle || meta?.title || "未命名丛书",
+          seriesMeta: meta,
+          volumes: [],
+          totalAccessibleCount: meta?.bookCount ?? 0,
+        };
+        seriesEntryMap.set(book.seriesId, existing);
+        entries.push(existing);
+      }
+      existing.volumes.push(book);
+    }
+
+    for (const entry of seriesEntryMap.values()) {
+      if (entry.totalAccessibleCount < entry.volumes.length) {
+        entry.totalAccessibleCount = entry.volumes.length;
+      }
+    }
+
+    return entries;
+  }, [books, seriesId, seriesMetaById]);
+
+  const seriesEntryCount = useMemo(
+    () => catalogEntries.filter((e) => e.kind === "series").length,
+    [catalogEntries]
+  );
+  const singleBookEntryCount = catalogEntries.length - seriesEntryCount;
 
   function renderCategoryTree(nodes: CategoryTreeNode[], depth = 0) {
     return nodes.map((node) => {
@@ -456,11 +532,35 @@ export function BooksCatalogClient({
 
         {/* Results */}
         <section>
+          {activeSeriesFilter && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs text-indigo-900">
+              <span className="inline-flex items-center gap-1.5 font-medium">
+                <Layers className="h-4 w-4 text-indigo-600" />
+                当前筛选丛书：《{activeSeriesFilter.title}》（直接展示各卷单册）
+              </span>
+              <Link
+                href={`/series/${activeSeriesFilter.id}`}
+                className="font-semibold text-indigo-700 hover:text-indigo-900"
+              >
+                前往丛书主页选读 →
+              </Link>
+            </div>
+          )}
+
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm text-slate-600">
               <span>
-                共找到 <strong className="text-slate-900">{books.length}</strong>{" "}
-                本电子书
+                共找到 <strong className="text-slate-900">{catalogEntries.length}</strong>{" "}
+                项
+                {seriesEntryCount > 0 && (
+                  <span className="ml-1 text-xs text-slate-500">
+                    （含 {seriesEntryCount} 套丛书
+                    {singleBookEntryCount > 0
+                      ? `、${singleBookEntryCount} 本单书`
+                      : ""}
+                    ）
+                  </span>
+                )}
               </span>
               {loading && (
                 <span className="inline-flex items-center gap-1.5 text-xs text-indigo-600">
@@ -482,7 +582,7 @@ export function BooksCatalogClient({
             )}
           </div>
 
-          {books.length === 0 ? (
+          {catalogEntries.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-slate-300 bg-white px-6 py-16 text-center">
               <p className="font-serif text-lg font-bold text-slate-800">
                 未找到符合条件的电子书
@@ -507,13 +607,28 @@ export function BooksCatalogClient({
                 loading ? "opacity-60" : "opacity-100"
               }`}
             >
-              {books.map((book) => (
-                <BookCard
-                  key={book.id}
-                  book={book}
-                  onShelfChange={handleShelfChange}
-                />
-              ))}
+              {catalogEntries.map((entry) =>
+                entry.kind === "series" ? (
+                  <SeriesCatalogCard
+                    key={entry.key}
+                    seriesId={entry.seriesId}
+                    seriesTitle={entry.seriesTitle}
+                    seriesCoverUrl={entry.seriesMeta?.coverUrl ?? null}
+                    seriesPublisher={entry.seriesMeta?.publisher ?? null}
+                    volumes={entry.volumes}
+                    totalAccessibleCount={entry.totalAccessibleCount}
+                    searchQuery={q}
+                    isAuthenticated={isAuthenticated}
+                  />
+                ) : (
+                  <BookCard
+                    key={entry.key}
+                    book={entry.book}
+                    isAuthenticated={isAuthenticated}
+                    onShelfChange={handleShelfChange}
+                  />
+                )
+              )}
             </div>
           )}
         </section>

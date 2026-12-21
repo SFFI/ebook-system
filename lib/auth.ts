@@ -11,6 +11,8 @@ export const SESSION_TTL_DAYS = 7;
 const SCRYPT_SALT_BYTES = 16;
 const SCRYPT_KEY_BYTES = 64;
 const HEX_REGEX = /^[0-9a-f]+$/i;
+export const USERNAME_REGEX = /^[a-zA-Z0-9_.-]{3,32}$/;
+export const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(SCRYPT_SALT_BYTES);
@@ -62,6 +64,95 @@ export function toPublicUser(user: UserRecord): PublicUser {
     createdAt: user.created_at,
     updatedAt: user.updated_at,
   };
+}
+
+export interface RegisterUserInput {
+  username: string;
+  displayName: string;
+  email?: string | null;
+  password: string;
+  confirmPassword?: string;
+}
+
+export class AuthValidationError extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 400) {
+    super(message);
+    this.name = "AuthValidationError";
+    this.status = status;
+  }
+}
+
+export function registerUser(
+  input: RegisterUserInput,
+  db?: DatabaseSync
+): UserRecord {
+  const username = typeof input.username === "string" ? input.username.trim() : "";
+  if (!USERNAME_REGEX.test(username)) {
+    throw new AuthValidationError(
+      "用户名需为 3-32 位字母、数字、下划线、点或短横线"
+    );
+  }
+
+  const displayName =
+    typeof input.displayName === "string" ? input.displayName.trim() : "";
+  if (!displayName || displayName.length > 64) {
+    throw new AuthValidationError("显示名称需为 1-64 个字符");
+  }
+
+  const password = typeof input.password === "string" ? input.password : "";
+  if (password.length < 6 || password.length > 128) {
+    throw new AuthValidationError("密码长度需为 6-128 位");
+  }
+
+  if (input.confirmPassword !== undefined && input.confirmPassword !== password) {
+    throw new AuthValidationError("两次输入的密码不一致");
+  }
+
+  let email: string | null = null;
+  if (input.email !== undefined && input.email !== null && input.email !== "") {
+    if (
+      typeof input.email !== "string" ||
+      input.email.trim().length > 128 ||
+      !EMAIL_REGEX.test(input.email.trim())
+    ) {
+      throw new AuthValidationError("邮箱格式不正确");
+    }
+    email = input.email.trim();
+  }
+
+  const conn = db ?? getDb();
+  const existing = conn
+    .prepare("SELECT id FROM users WHERE username = ?")
+    .get(username) as { id: number } | undefined;
+
+  if (existing) {
+    throw new AuthValidationError("该用户名已被注册", 409);
+  }
+
+  const ts = nowIso();
+  const passwordHash = hashPassword(password);
+
+  try {
+    const result = conn
+      .prepare(
+        `INSERT INTO users (username, display_name, email, password_hash, role, status, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'USER', 'ACTIVE', ?, ?)`
+      )
+      .run(username, displayName, email, passwordHash, ts, ts);
+
+    const created = conn
+      .prepare("SELECT * FROM users WHERE id = ?")
+      .get(Number(result.lastInsertRowid)) as unknown as UserRecord;
+
+    return created;
+  } catch (err) {
+    if (err instanceof Error && /UNIQUE constraint failed/i.test(err.message)) {
+      throw new AuthValidationError("该用户名已被注册", 409);
+    }
+    throw err;
+  }
 }
 
 export function createSession(
@@ -200,6 +291,12 @@ export async function getCurrentUserFromRequest(
   }
 
   return getUserBySessionToken(token);
+}
+
+export async function getApiUserOptional(
+  req?: Request
+): Promise<UserRecord | null> {
+  return getCurrentUserFromRequest(req);
 }
 
 export async function requireApiUser(

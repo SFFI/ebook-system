@@ -11,6 +11,7 @@ import {
   getUserBySessionToken,
   hashPassword,
   parseSessionTokenFromCookieHeader,
+  registerUser,
   requireApiAdmin,
   requireApiUser,
   verifyPassword,
@@ -26,6 +27,7 @@ import {
 } from "@/lib/permissions";
 import type { BookRecord, UserRecord } from "@/lib/types";
 import { POST as loginPost } from "@/app/api/auth/login/route";
+import { POST as registerPost } from "@/app/api/auth/register/route";
 import { POST as logoutPost } from "@/app/api/auth/logout/route";
 import { GET as meGet } from "@/app/api/auth/me/route";
 import { GET as adminUsersGet, POST as adminUsersPost } from "@/app/api/admin/users/route";
@@ -618,5 +620,140 @@ describe("Authentication, Sessions, Permissions & Admin User Management", () => 
         .get(reader.id) as { cnt: number };
       expect(remainingShelf.cnt).toBe(0);
     });
+  });
+
+  it("supports self-registration with validation, duplicate rejection, forced USER role, and auto-login cookie", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ebook-register-"));
+    const dbPath = path.join(tmpDir, "register.db");
+    const prevDbEnv = process.env.DATABASE_PATH;
+    process.env.DATABASE_PATH = dbPath;
+
+    try {
+      const db = getDb(dbPath);
+
+      // Invalid username -> 400
+      const badUsernameRes = await registerPost(
+        new Request("http://localhost/api/auth/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            username: "a!",
+            displayName: "测试用户",
+            password: "secret123",
+            confirmPassword: "secret123",
+          }),
+        })
+      );
+      expect(badUsernameRes.status).toBe(400);
+
+      // Short password -> 400
+      const shortPwRes = await registerPost(
+        new Request("http://localhost/api/auth/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            username: "new_reader",
+            displayName: "测试用户",
+            password: "123",
+            confirmPassword: "123",
+          }),
+        })
+      );
+      expect(shortPwRes.status).toBe(400);
+
+      // Password mismatch -> 400
+      const mismatchRes = await registerPost(
+        new Request("http://localhost/api/auth/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            username: "new_reader",
+            displayName: "测试用户",
+            password: "secret123",
+            confirmPassword: "secret999",
+          }),
+        })
+      );
+      expect(mismatchRes.status).toBe(400);
+
+      // Valid registration (even if client injects role: 'ADMIN', must stay USER)
+      const okRes = await registerPost(
+        new Request("http://localhost/api/auth/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            username: "new_reader",
+            displayName: "清风读者",
+            email: "new_reader@example.com",
+            password: "secret123",
+            confirmPassword: "secret123",
+            role: "ADMIN",
+          }),
+        })
+      );
+      expect(okRes.status).toBe(201);
+      const okBody = await okRes.json();
+      expect(okBody.user.username).toBe("new_reader");
+      expect(okBody.user.displayName).toBe("清风读者");
+      expect(okBody.user.role).toBe("USER");
+      expect(okBody.user.status).toBe("ACTIVE");
+
+      const token = parseSessionTokenFromCookieHeader(
+        okRes.headers.get("set-cookie")
+      );
+      expect(token).toBeTruthy();
+      const sessionUser = getUserBySessionToken(token!, db);
+      expect(sessionUser?.username).toBe("new_reader");
+      expect(sessionUser?.role).toBe("USER");
+
+      // Duplicate username -> 409
+      const dupRes = await registerPost(
+        new Request("http://localhost/api/auth/register", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            username: "new_reader",
+            displayName: "重名用户",
+            password: "secret123",
+            confirmPassword: "secret123",
+          }),
+        })
+      );
+      expect(dupRes.status).toBe(409);
+
+      // Registered user can log in with their password
+      const loginRes = await loginPost(
+        new Request("http://localhost/api/auth/login", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            username: "new_reader",
+            password: "secret123",
+          }),
+        })
+      );
+      expect(loginRes.status).toBe(200);
+
+      // Direct helper also rejects bad email
+      expect(() =>
+        registerUser(
+          {
+            username: "bad_email_user",
+            displayName: "邮箱测试",
+            email: "not-an-email",
+            password: "secret123",
+          },
+          db
+        )
+      ).toThrow("邮箱格式不正确");
+    } finally {
+      if (prevDbEnv === undefined) {
+        delete process.env.DATABASE_PATH;
+      } else {
+        process.env.DATABASE_PATH = prevDbEnv;
+      }
+      resetDbForPath(dbPath);
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
   });
 });

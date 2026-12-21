@@ -1,27 +1,25 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
-import { getBookFileForUser } from "@/lib/books";
+import { getApiUserOptional } from "@/lib/auth";
+import { getBookFileForUserByPublicId } from "@/lib/books";
 import { getDb } from "@/lib/db";
+import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, context: RouteContext) {
-  const auth = await requireApiUser(request);
-  if ("errorResponse" in auth) return auth.errorResponse;
+  const user = await getApiUserOptional(request);
+  const actor = user ?? PUBLIC_READER_ACTOR;
 
   const { id: rawId } = await context.params;
-  if (!/^\d+$/.test(rawId)) {
-    return NextResponse.json({ error: "无效的书籍 ID" }, { status: 400 });
-  }
 
-  const result = getBookFileForUser(auth.user, Number(rawId), getDb());
+  const result = getBookFileForUserByPublicId(actor, rawId, getDb());
   if (result.status === "not_found") {
     return NextResponse.json({ error: "书籍不存在" }, { status: 404 });
   }
   if (result.status === "forbidden") {
     return NextResponse.json(
-      { error: "您暂无权限访问此书源文件" },
-      { status: 403 }
+      { error: user ? "您暂无权限访问此书源文件" : "请先登录后访问此书" },
+      { status: user ? 403 : 401 }
     );
   }
   if (result.status === "missing_file") {

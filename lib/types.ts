@@ -3,6 +3,7 @@ export type UserStatus = "ACTIVE" | "DISABLED";
 export type BookFormat = "EPUB" | "TXT" | "PDF" | "MD" | "MOBI";
 export type BookReadStatus = "UNREAD" | "READING" | "READ" | "SHELVED";
 export type BookVisibility = "PUBLIC" | "RESTRICTED" | "PRIVATE";
+export type PublishRequestStatus = "NONE" | "PENDING" | "APPROVED" | "REJECTED";
 export type CoverSource = "UPLOAD" | "EPUB" | "GENERATED";
 export type ShelfStatus = "WANT_TO_READ" | "READING" | "FINISHED" | "DROPPED";
 export type NoteType = "BOOKMARK" | "HIGHLIGHT" | "NOTE";
@@ -65,6 +66,7 @@ export interface SeriesRecord {
 
 export interface BookRecord {
   id: number;
+  public_id: string;
   title: string;
   subtitle: string | null;
   author: string;
@@ -87,12 +89,19 @@ export interface BookRecord {
   cover_source: CoverSource;
   visibility: BookVisibility;
   uploaded_by: number | null;
+  publish_request_status: PublishRequestStatus;
+  publish_requested_by: number | null;
+  publish_requested_at: string | null;
+  publish_reviewed_by: number | null;
+  publish_reviewed_at: string | null;
+  publish_review_note: string | null;
   created_at: string;
   updated_at: string;
 }
 
 export interface BookItem {
   id: number;
+  publicId: string;
   title: string;
   subtitle: string | null;
   author: string;
@@ -110,9 +119,17 @@ export interface BookItem {
   seriesOrder: number | null;
   summary: string | null;
   fileSize: number;
+  filePath?: string;
+  fileHash?: string | null;
+  uploadedBy?: number | null;
+  uploaderName?: string | null;
   coverUrl: string | null;
   coverSource: CoverSource;
   visibility: BookVisibility;
+  publishRequestStatus?: PublishRequestStatus;
+  publishRequestedAt?: string | null;
+  publishReviewedAt?: string | null;
+  publishReviewNote?: string | null;
   allowedUserCount?: number;
   isOnShelf?: boolean;
   shelfStatus?: ShelfStatus | null;
@@ -165,6 +182,7 @@ export interface ReadingNoteRecord {
 export interface ReadingNoteItem {
   id: number;
   bookId: number;
+  bookPublicId?: string;
   bookTitle?: string;
   bookAuthor?: string;
   type: NoteType;
@@ -203,6 +221,7 @@ export interface ParsedEbookContent {
   toc: { id: string; title: string; index: number }[];
   rawMarkdown?: string;
   totalPages?: number;
+  lazyChapters?: boolean;
   metadata?: ParsedEbookMetadata;
 }
 
@@ -217,6 +236,12 @@ export const BOOK_VISIBILITIES: BookVisibility[] = [
   "PUBLIC",
   "RESTRICTED",
   "PRIVATE",
+];
+export const PUBLISH_REQUEST_STATUSES: PublishRequestStatus[] = [
+  "NONE",
+  "PENDING",
+  "APPROVED",
+  "REJECTED",
 ];
 export const SHELF_STATUSES: ShelfStatus[] = [
   "WANT_TO_READ",

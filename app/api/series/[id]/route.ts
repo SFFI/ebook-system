@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { requireApiAdmin, requireApiUser } from "@/lib/auth";
+import { getApiUserOptional, requireApiAdmin } from "@/lib/auth";
 import { listBooksForUser } from "@/lib/books";
 import { getDb } from "@/lib/db";
+import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 import { getSeriesById, updateSeries, deleteSeries } from "@/lib/series";
 import {
   deleteCoverFile,
@@ -18,8 +19,8 @@ function parseId(raw: string): number | null {
 }
 
 export async function GET(request: Request, context: RouteContext) {
-  const auth = await requireApiUser(request);
-  if ("errorResponse" in auth) return auth.errorResponse;
+  const user = await getApiUserOptional(request);
+  const actor = user ?? PUBLIC_READER_ACTOR;
 
   const { id: rawId } = await context.params;
   const id = parseId(rawId);
@@ -34,10 +35,17 @@ export async function GET(request: Request, context: RouteContext) {
   }
 
   const { books: volumes } = listBooksForUser(
-    auth.user,
+    actor,
     { seriesId: id, sort: "seriesOrder" },
     db
   );
+
+  if (!user && volumes.length === 0) {
+    return NextResponse.json(
+      { error: "请先登录后查看该丛书" },
+      { status: 401 }
+    );
+  }
 
   return NextResponse.json({ series, volumes });
 }

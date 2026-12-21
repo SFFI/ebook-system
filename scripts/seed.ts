@@ -1603,11 +1603,11 @@ export async function runSeed(options?: SeedOptions): Promise<SeedSummary> {
 
   const insertBook = db.prepare(
     `INSERT INTO books (
-       title, subtitle, author, rating, publisher, publish_date, isbn,
+       public_id, title, subtitle, author, rating, publisher, publish_date, isbn,
        format, read_status, tags_json, category_id, series_id, series_order,
        summary, file_path, file_size, cover_path, cover_source, visibility,
        uploaded_by, created_at, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
   );
   const insertAccess = db.prepare(
     `INSERT INTO book_user_access (book_id, user_id, granted_at) VALUES (?, ?, ?)`
@@ -1620,6 +1620,7 @@ export async function runSeed(options?: SeedOptions): Promise<SeedSummary> {
       const savedBook = saveBookBuffer(b.buffer, b.ext);
       const coverPath = b.coverPng ? saveCoverBuffer(b.coverPng, "png") : null;
       const res = insertBook.run(
+        crypto.randomUUID(),
         b.title,
         b.subtitle,
         b.author,

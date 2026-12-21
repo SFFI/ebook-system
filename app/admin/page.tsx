@@ -5,6 +5,7 @@ import {
   BookMarked,
   BookPlus,
   BookOpen,
+  Clock,
   Eye,
   FolderTree,
   Library,
@@ -147,6 +148,27 @@ export default async function AdminDashboardPage() {
           </Link>
         </div>
       </div>
+
+      {stats.pendingPublishRequests > 0 && (
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3.5 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2.5 text-sm text-amber-900">
+            <Clock className="h-5 w-5 shrink-0 text-amber-600" />
+            <span>
+              当前有{" "}
+              <strong className="font-bold">
+                {stats.pendingPublishRequests} 本
+              </strong>{" "}
+              读者上传的书籍提交了公开到书库的审核申请，请前往处理。
+            </span>
+          </div>
+          <Link
+            href="/admin/books?review=PENDING"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg bg-amber-600 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700"
+          >
+            立即审核
+          </Link>
+        </div>
+      )}
 
       <section aria-label="核心指标" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {kpiCards.map((card) => {
@@ -395,7 +417,7 @@ export default async function AdminDashboardPage() {
                           书籍管理
                         </Link>
                         <Link
-                          href={`/read/${book.id}`}
+                          href={`/read/${book.publicId}`}
                           className="rounded-md bg-indigo-50 px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
                         >
                           在线阅读

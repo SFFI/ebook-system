@@ -174,11 +174,11 @@ describe("SQLite schema & core constraints", () => {
       .run("新 MOBI 书", "作者乙", "MOBI", "new.mobi", "PUBLIC", ts, ts);
 
     const rows = legacyDb
-      .prepare("SELECT title, format FROM books ORDER BY id ASC")
-      .all() as { title: string; format: string }[];
+      .prepare("SELECT title, format, publish_request_status FROM books ORDER BY id ASC")
+      .all() as { title: string; format: string; publish_request_status: string }[];
     expect(rows).toEqual([
-      { title: "旧书保留", format: "EPUB" },
-      { title: "新 MOBI 书", format: "MOBI" },
+      { title: "旧书保留", format: "EPUB", publish_request_status: "NONE" },
+      { title: "新 MOBI 书", format: "MOBI", publish_request_status: "NONE" },
     ]);
     legacyDb.close();
   });

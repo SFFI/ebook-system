@@ -4,16 +4,21 @@ import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   CheckCircle2,
+  CheckSquare,
+  Clock,
+  Copy,
   Edit3,
   ExternalLink,
   FolderSearch,
   KeyRound,
+  Layers,
   Plus,
   Search,
   Star,
   Trash2,
   Upload,
   X,
+  XCircle,
 } from "lucide-react";
 import { CoverArt } from "@/components/CoverArt";
 import { DirectoryImportPanel } from "@/components/admin/DirectoryImportPanel";
@@ -31,12 +36,14 @@ import {
   BOOK_FORMATS,
   BOOK_READ_STATUSES,
   BOOK_VISIBILITIES,
+  PUBLISH_REQUEST_STATUSES,
   type BookFormat,
   type BookItem,
   type BookReadStatus,
   type BookVisibility,
   type CategoryTreeNode,
   type PublicUser,
+  type PublishRequestStatus,
 } from "@/lib/types";
 import type { SeriesSummary } from "@/lib/series";
 
@@ -131,11 +138,19 @@ interface BooksManagerClientProps {
     q?: string;
     format?: string;
     visibility?: string;
+    review?: string;
     categoryId?: number | null;
     seriesId?: number | null;
     openCreateModal?: boolean;
   };
 }
+
+const REVIEW_STATUS_LABELS: Record<PublishRequestStatus, string> = {
+  NONE: "未申请公开",
+  PENDING: "待审核公开",
+  APPROVED: "审核已通过",
+  REJECTED: "公开未通过",
+};
 
 export function BooksManagerClient({
   initialBooks,
@@ -164,6 +179,9 @@ export function BooksManagerClient({
   );
   const [visibilityFilter, setVisibilityFilter] = useState<string>(
     initialFilters?.visibility ?? ""
+  );
+  const [reviewFilter, setReviewFilter] = useState<string>(
+    initialFilters?.review ?? ""
   );
   const [readStatusFilter, setReadStatusFilter] = useState<string>("");
   const [sortBy, setSortBy] = useState<
@@ -209,6 +227,71 @@ export function BooksManagerClient({
   // Delete confirm modal state
   const [deletingBook, setDeletingBook] = useState<BookItem | null>(null);
   const [deleteBusy, setDeleteBusy] = useState(false);
+
+  // Public request review modal state
+  const [reviewTarget, setReviewTarget] = useState<{
+    book: BookItem;
+    action: "approve" | "reject";
+  } | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [reviewError, setReviewError] = useState<string | null>(null);
+
+  // Multi-select & Batch Edit modal state
+  const [selectedBookIds, setSelectedBookIds] = useState<number[]>([]);
+  const [batchModalOpen, setBatchModalOpen] = useState(false);
+  const [batchSaving, setBatchSaving] = useState(false);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [batchFields, setBatchFields] = useState<{
+    author: boolean;
+    series: boolean;
+    publisher: boolean;
+    publishDate: boolean;
+    rating: boolean;
+    category: boolean;
+    readStatus: boolean;
+    tags: boolean;
+    visibility: boolean;
+  }>({
+    author: false,
+    series: false,
+    publisher: false,
+    publishDate: false,
+    rating: false,
+    category: false,
+    readStatus: false,
+    tags: false,
+    visibility: false,
+  });
+  const [batchValues, setBatchValues] = useState<{
+    author: string;
+    seriesId: string; // "" means detach from series
+    seriesOrderMode: "sequential" | "keep";
+    seriesStartOrder: string;
+    publisher: string;
+    publishDate: string;
+    rating: string;
+    categoryId: string; // "" means uncategorized
+    readStatus: BookReadStatus;
+    tagsMode: "append" | "replace" | "clear";
+    tagsInput: string;
+    visibility: BookVisibility;
+    allowedUserIds: number[];
+  }>({
+    author: "",
+    seriesId: "",
+    seriesOrderMode: "sequential",
+    seriesStartOrder: "1",
+    publisher: "",
+    publishDate: "",
+    rating: "",
+    categoryId: "",
+    readStatus: "UNREAD",
+    tagsMode: "append",
+    tagsInput: "",
+    visibility: "PUBLIC",
+    allowedUserIds: [],
+  });
 
   const categoryOptions = useMemo(
     () => flattenCategoryTree(categories),
@@ -307,7 +390,13 @@ export function BooksManagerClient({
       if (readStatusFilter && book.readStatus !== readStatusFilter) {
         return false;
       }
-      if (q) {
+      if (reviewFilter) {
+      const targetStatus = book.publishRequestStatus ?? "NONE";
+      if (targetStatus !== reviewFilter) {
+        return false;
+      }
+    }
+    if (q) {
         const haystack = [
           book.title,
           book.subtitle ?? "",
@@ -352,9 +441,15 @@ export function BooksManagerClient({
     seriesFilter,
     formatFilter,
     visibilityFilter,
+    reviewFilter,
     readStatusFilter,
     sortBy,
   ]);
+
+  const pendingReviewCount = useMemo(
+    () => books.filter((b) => b.publishRequestStatus === "PENDING").length,
+    [books]
+  );
 
   const hasActiveFilters = Boolean(
     searchQuery ||
@@ -362,6 +457,7 @@ export function BooksManagerClient({
       seriesFilter ||
       formatFilter ||
       visibilityFilter ||
+      reviewFilter ||
       readStatusFilter
   );
 
@@ -371,8 +467,272 @@ export function BooksManagerClient({
     setSeriesFilter("");
     setFormatFilter("");
     setVisibilityFilter("");
+    setReviewFilter("");
     setReadStatusFilter("");
     setSortBy("recent");
+  };
+
+  const openReviewModal = (
+    book: BookItem,
+    action: "approve" | "reject"
+  ) => {
+    setReviewTarget({ book, action });
+    setReviewNote("");
+    setReviewError(null);
+  };
+
+  const handleConfirmReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewTarget) return;
+    setReviewError(null);
+    setReviewBusy(true);
+    try {
+      const res = await fetch(
+        `/api/admin/books/${reviewTarget.book.id}/review-public`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            action: reviewTarget.action,
+            note: reviewNote.trim() || null,
+          }),
+        }
+      );
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        setReviewError(data.error || "审核操作失败");
+        return;
+      }
+      const title = reviewTarget.book.title;
+      const act = reviewTarget.action;
+      setReviewTarget(null);
+      await refreshBooks();
+      showToast(
+        "success",
+        act === "approve"
+          ? `已审核通过：《${title}》已公开到书库`
+          : `已驳回《${title}》的公开申请`
+      );
+    } catch {
+      setReviewError("网络请求失败，请稍后重试");
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+
+  const selectedBookIdSet = useMemo(
+    () => new Set(selectedBookIds),
+    [selectedBookIds]
+  );
+
+  const allFilteredSelected =
+    filteredBooks.length > 0 &&
+    filteredBooks.every((b) => selectedBookIdSet.has(b.id));
+
+  const toggleBookSelection = (bookId: number) => {
+    setSelectedBookIds((prev) =>
+      prev.includes(bookId)
+        ? prev.filter((id) => id !== bookId)
+        : [...prev, bookId]
+    );
+  };
+
+  const toggleSelectAllFiltered = () => {
+    if (allFilteredSelected) {
+      const filteredSet = new Set(filteredBooks.map((b) => b.id));
+      setSelectedBookIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+    } else {
+      setSelectedBookIds((prev) => {
+        const seen = new Set(prev);
+        const next = [...prev];
+        for (const b of filteredBooks) {
+          if (!seen.has(b.id)) {
+            seen.add(b.id);
+            next.push(b.id);
+          }
+        }
+        return next;
+      });
+    }
+  };
+
+  const openBatchEditModal = () => {
+    if (selectedBookIds.length === 0) {
+      showToast("error", "请先勾选要批量编辑的书籍");
+      return;
+    }
+    setBatchError(null);
+    setBatchFields({
+      author: false,
+      series: false,
+      publisher: false,
+      publishDate: false,
+      rating: false,
+      category: false,
+      readStatus: false,
+      tags: false,
+      visibility: false,
+    });
+    setBatchValues({
+      author: "",
+      seriesId: "",
+      seriesOrderMode: "sequential",
+      seriesStartOrder: "1",
+      publisher: "",
+      publishDate: "",
+      rating: "",
+      categoryId: "",
+      readStatus: "UNREAD",
+      tagsMode: "append",
+      tagsInput: "",
+      visibility: "PUBLIC",
+      allowedUserIds: [],
+    });
+    setBatchModalOpen(true);
+  };
+
+  const handleSaveBatchEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBatchError(null);
+
+    const patch: Record<string, unknown> = {
+      bookIds: selectedBookIds,
+    };
+
+    let enabledCount = 0;
+
+    if (batchFields.author) {
+      if (!batchValues.author.trim()) {
+        setBatchError("已勾选修改作者，请填写作者名称");
+        return;
+      }
+      patch.author = batchValues.author.trim();
+      enabledCount++;
+    }
+
+    if (batchFields.series) {
+      const targetSeriesId = batchValues.seriesId
+        ? Number(batchValues.seriesId)
+        : null;
+      let startOrder: number | null = null;
+      if (targetSeriesId !== null && batchValues.seriesOrderMode === "sequential") {
+        const parsedStart = Number(batchValues.seriesStartOrder);
+        if (!Number.isInteger(parsedStart) || parsedStart < 1) {
+          setBatchError("自动顺延的起始卷序必须为大于等于 1 的整数");
+          return;
+        }
+        startOrder = parsedStart;
+      }
+      patch.series = {
+        seriesId: targetSeriesId,
+        startOrder,
+        keepExistingOrder:
+          targetSeriesId !== null && batchValues.seriesOrderMode === "keep",
+      };
+      enabledCount++;
+    }
+
+    if (batchFields.publisher) {
+      patch.publisher = batchValues.publisher.trim() || null;
+      enabledCount++;
+    }
+
+    if (batchFields.publishDate) {
+      patch.publishDate = batchValues.publishDate.trim() || null;
+      enabledCount++;
+    }
+
+    if (batchFields.rating) {
+      const trimmed = batchValues.rating.trim();
+      if (trimmed === "") {
+        patch.rating = null;
+      } else {
+        const num = Number(trimmed);
+        if (!Number.isFinite(num) || num < 0 || num > 10) {
+          setBatchError("评分必须在 0 到 10 之间");
+          return;
+        }
+        patch.rating = num;
+      }
+      enabledCount++;
+    }
+
+    if (batchFields.category) {
+      patch.categoryId = batchValues.categoryId
+        ? Number(batchValues.categoryId)
+        : null;
+      enabledCount++;
+    }
+
+    if (batchFields.readStatus) {
+      patch.readStatus = batchValues.readStatus;
+      enabledCount++;
+    }
+
+    if (batchFields.tags) {
+      const parsedTags =
+        batchValues.tagsMode === "clear"
+          ? []
+          : batchValues.tagsInput
+              .split(/[,，、;；]+/)
+              .map((t) => t.trim())
+              .filter((t) => t.length > 0);
+      if (batchValues.tagsMode !== "clear" && parsedTags.length === 0) {
+        setBatchError(
+          batchValues.tagsMode === "append"
+            ? "已勾选追加标签，请输入至少一个标签"
+            : "已勾选替换全部标签，请输入标签，或切换为「清空全部标签」"
+        );
+        return;
+      }
+      patch.tags = {
+        mode: batchValues.tagsMode,
+        values: parsedTags,
+      };
+      enabledCount++;
+    }
+
+    if (batchFields.visibility) {
+      patch.visibility = batchValues.visibility;
+      patch.allowedUserIds =
+        batchValues.visibility === "RESTRICTED"
+          ? batchValues.allowedUserIds
+          : [];
+      enabledCount++;
+    }
+
+    if (enabledCount === 0) {
+      setBatchError("请至少勾选一个需要批量修改的字段");
+      return;
+    }
+
+    setBatchSaving(true);
+    try {
+      const res = await fetch("/api/admin/books/batch-update", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      });
+      const data = (await res.json()) as {
+        updatedCount?: number;
+        error?: string;
+      };
+      if (!res.ok) {
+        setBatchError(data.error || "批量编辑失败");
+        return;
+      }
+      await refreshBooks();
+      setBatchModalOpen(false);
+      setSelectedBookIds([]);
+      showToast(
+        "success",
+        `已成功批量更新 ${data.updatedCount ?? selectedBookIds.length} 本书籍`
+      );
+    } catch {
+      setBatchError("网络请求失败，请稍后重试");
+    } finally {
+      setBatchSaving(false);
+    }
   };
 
   const openCreateModal = (mode: "single" | "directory" = "single") => {
@@ -931,6 +1291,28 @@ export function BooksManagerClient({
         </div>
       </div>
 
+      {/* Pending Public Review Alert */}
+      {pendingReviewCount > 0 && (
+        <div className="flex flex-col justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50/80 px-4 py-3 sm:flex-row sm:items-center">
+          <div className="flex items-center gap-2 text-sm text-amber-900">
+            <Clock className="h-4 w-4 shrink-0 text-amber-600" />
+            <span>
+              有 <strong className="font-bold">{pendingReviewCount} 本</strong>{" "}
+              读者上传的书籍正在等待公开审核
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() =>
+              setReviewFilter((prev) => (prev === "PENDING" ? "" : "PENDING"))
+            }
+            className="inline-flex shrink-0 items-center justify-center rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-amber-700"
+          >
+            {reviewFilter === "PENDING" ? "查看全部书籍" : "仅看待审核申请"}
+          </button>
+        </div>
+      )}
+
       {/* Filter Bar */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-6">
@@ -940,7 +1322,7 @@ export function BooksManagerClient({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="搜索书名、作者、ISBN..."
+              placeholder="搜索书名、作者、ISBN、文件名..."
               aria-label="搜索书籍"
               className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-500 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
             />
@@ -1012,26 +1394,52 @@ export function BooksManagerClient({
         </div>
 
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-          <div className="flex items-center gap-2">
-            <label
-              htmlFor="readStatusFilter"
-              className="text-xs font-medium text-slate-500"
-            >
-              阅读状态：
-            </label>
-            <select
-              id="readStatusFilter"
-              value={readStatusFilter}
-              onChange={(e) => setReadStatusFilter(e.target.value)}
-              className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
-            >
-              <option value="">全部状态</option>
-              {BOOK_READ_STATUSES.map((st) => (
-                <option key={st} value={st}>
-                  {READ_STATUS_LABELS[st]}
-                </option>
-              ))}
-            </select>
+          <div className="flex flex-wrap items-center gap-3">
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="readStatusFilter"
+                className="text-xs font-medium text-slate-500"
+              >
+                阅读状态：
+              </label>
+              <select
+                id="readStatusFilter"
+                value={readStatusFilter}
+                onChange={(e) => setReadStatusFilter(e.target.value)}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="">全部状态</option>
+                {BOOK_READ_STATUSES.map((st) => (
+                  <option key={st} value={st}>
+                    {READ_STATUS_LABELS[st]}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="reviewStatusFilter"
+                className="text-xs font-medium text-slate-500"
+              >
+                公开审核：
+              </label>
+              <select
+                id="reviewStatusFilter"
+                value={reviewFilter}
+                onChange={(e) => setReviewFilter(e.target.value)}
+                className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 focus:border-indigo-500 focus:outline-none"
+              >
+                <option value="">全部审核状态</option>
+                {PUBLISH_REQUEST_STATUSES.filter((st) => st !== "NONE").map(
+                  (st) => (
+                    <option key={st} value={st}>
+                      {REVIEW_STATUS_LABELS[st]}
+                    </option>
+                  )
+                )}
+              </select>
+            </div>
           </div>
           {hasActiveFilters && (
             <button
@@ -1044,6 +1452,47 @@ export function BooksManagerClient({
           )}
         </div>
       </div>
+
+      {/* Batch Action Bar */}
+      {selectedBookIds.length > 0 && (
+        <div
+          role="region"
+          aria-label="批量编辑操作栏"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/80 px-4 py-3 shadow-2xs"
+        >
+          <div className="flex flex-wrap items-center gap-2 text-xs text-indigo-950">
+            <CheckSquare className="h-4 w-4 text-indigo-600" />
+            <span className="font-semibold">
+              已选择 {selectedBookIds.length} 本书籍
+            </span>
+            <span className="text-indigo-300">|</span>
+            <button
+              type="button"
+              onClick={toggleSelectAllFiltered}
+              className="font-medium text-indigo-700 hover:text-indigo-900 hover:underline"
+            >
+              {allFilteredSelected
+                ? "取消全选当前筛选"
+                : `全选当前筛选 (${filteredBooks.length} 本)`}
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedBookIds([])}
+              className="text-slate-500 hover:text-slate-800 hover:underline"
+            >
+              清空选择
+            </button>
+          </div>
+          <button
+            type="button"
+            onClick={openBatchEditModal}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white shadow-xs transition hover:bg-indigo-700"
+          >
+            <Edit3 className="h-3.5 w-3.5" />
+            <span>批量编辑 ({selectedBookIds.length} 本)</span>
+          </button>
+        </div>
+      )}
 
       {/* Books Table */}
       <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
@@ -1063,6 +1512,15 @@ export function BooksManagerClient({
             <table className="min-w-full divide-y divide-slate-200 text-left text-sm">
               <thead className="bg-slate-50 text-xs font-semibold text-slate-500">
                 <tr>
+                  <th className="w-10 px-4 py-3">
+                    <input
+                      type="checkbox"
+                      checked={allFilteredSelected}
+                      onChange={toggleSelectAllFiltered}
+                      aria-label="全选当前筛选书籍"
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                  </th>
                   <th className="px-4 py-3">书籍信息</th>
                   <th className="px-4 py-3">出版与评分</th>
                   <th className="px-4 py-3">分类 / 格式 / 状态</th>
@@ -1076,11 +1534,23 @@ export function BooksManagerClient({
                     book.allowedUserCount ??
                     bookAccessMap[book.id]?.length ??
                     0;
+                  const isSelected = selectedBookIdSet.has(book.id);
                   return (
                     <tr
                       key={book.id}
-                      className="align-top transition hover:bg-slate-50/70"
+                      className={`align-top transition ${
+                        isSelected ? "bg-indigo-50/40" : "hover:bg-slate-50/70"
+                      }`}
                     >
+                      <td className="px-4 py-3.5">
+                        <input
+                          type="checkbox"
+                          checked={isSelected}
+                          onChange={() => toggleBookSelection(book.id)}
+                          aria-label={`选择书籍：${book.title}`}
+                          className="mt-1 rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                        />
+                      </td>
                       <td className="px-4 py-3.5">
                         <div className="flex items-start gap-3">
                           <CoverArt
@@ -1153,6 +1623,37 @@ export function BooksManagerClient({
                           <div className="text-[11px] text-slate-400">
                             大小：{formatFileSize(book.fileSize)}
                           </div>
+                          {book.filePath && (
+                            <div className="flex items-center gap-1 pt-0.5 text-[11px] text-slate-500">
+                              <span className="shrink-0 text-slate-400">
+                                路径：
+                              </span>
+                              <span
+                                title={book.filePath}
+                                className="max-w-[210px] truncate font-mono text-[11px] text-slate-600"
+                              >
+                                {book.filePath}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  try {
+                                    await navigator.clipboard.writeText(
+                                      book.filePath!
+                                    );
+                                    showToast("success", "已复制书籍文件路径");
+                                  } catch {
+                                    showToast("error", "复制失败，请手动选择路径");
+                                  }
+                                }}
+                                aria-label={`复制文件路径：${book.title}`}
+                                title="复制文件路径"
+                                className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-slate-400 hover:bg-slate-100 hover:text-indigo-600"
+                              >
+                                <Copy className="h-3 w-3" />
+                              </button>
+                            </div>
+                          )}
                         </div>
                       </td>
 
@@ -1175,19 +1676,74 @@ export function BooksManagerClient({
                       </td>
 
                       <td className="px-4 py-3.5">
-                        <span
-                          className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${VISIBILITY_STYLES[book.visibility]}`}
-                        >
-                          {book.visibility === "RESTRICTED"
-                            ? `${VISIBILITY_LABELS.RESTRICTED} (${allowedCount}人)`
-                            : VISIBILITY_LABELS[book.visibility]}
-                        </span>
+                        <div className="space-y-1.5">
+                          <span
+                            className={`inline-flex items-center rounded-full border px-2.5 py-0.5 text-xs font-medium ${VISIBILITY_STYLES[book.visibility]}`}
+                          >
+                            {book.visibility === "RESTRICTED"
+                              ? `${VISIBILITY_LABELS.RESTRICTED} (${allowedCount}人)`
+                              : VISIBILITY_LABELS[book.visibility]}
+                          </span>
+                          {book.uploaderName && (
+                            <div className="text-[11px] text-slate-500">
+                              上传者：{book.uploaderName}
+                            </div>
+                          )}
+                          {book.fileHash && (
+                            <div
+                              title={`SHA-256: ${book.fileHash}`}
+                              className="font-mono text-[10px] text-slate-400"
+                            >
+                              HASH: {book.fileHash.slice(0, 10)}…
+                            </div>
+                          )}
+                          {book.publishRequestStatus === "PENDING" && (
+                            <div className="space-y-1 pt-0.5">
+                              <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] font-semibold text-amber-800">
+                                <Clock className="h-3 w-3" />
+                                <span>待审核公开</span>
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => openReviewModal(book, "approve")}
+                                  aria-label={`通过公开申请：${book.title}`}
+                                  className="inline-flex items-center gap-0.5 rounded border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 hover:bg-emerald-100"
+                                >
+                                  <CheckCircle2 className="h-3 w-3" />
+                                  <span>通过</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openReviewModal(book, "reject")}
+                                  aria-label={`驳回公开申请：${book.title}`}
+                                  className="inline-flex items-center gap-0.5 rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 hover:bg-rose-100"
+                                >
+                                  <XCircle className="h-3 w-3" />
+                                  <span>驳回</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                          {book.publishRequestStatus === "REJECTED" && (
+                            <div className="space-y-0.5">
+                              <span className="inline-flex items-center rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+                                公开已驳回
+                              </span>
+                              {book.publishReviewNote && (
+                                <div className="max-w-[180px] truncate text-[11px] text-slate-500">
+                                  备注：{book.publishReviewNote}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                        </div>
                       </td>
 
                       <td className="px-4 py-3.5 text-right">
                         <div className="inline-flex flex-wrap justify-end gap-1.5">
                           <Link
-                            href={`/read/${book.id}`}
+                            href={`/read/${book.publicId}`}
                             className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
                           >
                             <ExternalLink className="h-3.5 w-3.5" />
@@ -1338,8 +1894,16 @@ export function BooksManagerClient({
                       onChange={handleBookFileChange}
                       className="block w-full rounded-lg border border-slate-200 bg-white text-xs text-slate-700 file:mr-3 file:border-0 file:bg-indigo-50 file:px-3 file:py-2 file:text-xs file:font-semibold file:text-indigo-700 hover:file:bg-indigo-100"
                     />
+                    {editingBook?.filePath && (
+                      <p className="mt-1 text-[11px] text-slate-500">
+                        当前文件路径：
+                        <span className="font-mono text-slate-700">
+                          {editingBook.filePath}
+                        </span>
+                      </p>
+                    )}
                     <p className="mt-1.5 text-[11px] text-slate-500">
-                      支持 .epub、.txt、.pdf、.md；选择文件后将自动读取书籍自带信息并回填到下方表单，可自由修改。
+                      支持 .epub、.txt、.pdf、.md、.mobi；选择文件后将自动读取书籍自带信息并回填到下方表单，可自由修改。
                     </p>
                     {parsingBookFile && (
                       <p className="mt-1 text-[11px] font-medium text-indigo-600">
@@ -2122,6 +2686,626 @@ export function BooksManagerClient({
                 {accessSaving ? "保存中..." : "保存权限"}
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Batch Edit Modal */}
+      {batchModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="批量编辑书籍"
+        >
+          <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  批量编辑书籍（已选 {selectedBookIds.length} 本）
+                </h3>
+                <p className="text-xs text-slate-500">
+                  仅会更新已勾选启用的字段，未启用的字段保持每本书原有信息不变
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBatchModalOpen(false)}
+                disabled={batchSaving}
+                aria-label="关闭批量编辑弹窗"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleSaveBatchEdit}
+              className="flex-1 space-y-4 overflow-y-auto px-6 py-5 text-sm"
+            >
+              {batchError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700"
+                >
+                  {batchError}
+                </div>
+              )}
+
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+                {/* 1. Author */}
+                <div className="space-y-1.5">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={batchFields.author}
+                      onChange={(e) =>
+                        setBatchFields((p) => ({ ...p, author: e.target.checked }))
+                      }
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>修改作者</span>
+                  </label>
+                  {batchFields.author && (
+                    <input
+                      type="text"
+                      value={batchValues.author}
+                      onChange={(e) =>
+                        setBatchValues((p) => ({ ...p, author: e.target.value }))
+                      }
+                      placeholder="例如：刘慈欣"
+                      aria-label="批量设置作者"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    />
+                  )}
+                </div>
+
+                {/* 2. Series */}
+                <div className="space-y-2">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={batchFields.series}
+                      onChange={(e) =>
+                        setBatchFields((p) => ({ ...p, series: e.target.checked }))
+                      }
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span className="inline-flex items-center gap-1">
+                      <Layers className="h-3.5 w-3.5 text-indigo-600" />
+                      修改所属丛书
+                    </span>
+                  </label>
+                  {batchFields.series && (
+                    <div className="space-y-2.5 rounded-lg border border-slate-200 bg-white p-3">
+                      <select
+                        value={batchValues.seriesId}
+                        onChange={(e) =>
+                          setBatchValues((p) => ({
+                            ...p,
+                            seriesId: e.target.value,
+                          }))
+                        }
+                        aria-label="批量设置所属丛书"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                      >
+                        <option value="">不属于任何丛书（移出丛书）</option>
+                        {seriesList.map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.title}
+                          </option>
+                        ))}
+                      </select>
+
+                      {batchValues.seriesId && (
+                        <div className="flex flex-wrap items-center gap-4 pt-1 text-xs text-slate-700">
+                          <label className="inline-flex cursor-pointer items-center gap-1.5">
+                            <input
+                              type="radio"
+                              name="batch-series-order-mode"
+                              checked={batchValues.seriesOrderMode === "sequential"}
+                              onChange={() =>
+                                setBatchValues((p) => ({
+                                  ...p,
+                                  seriesOrderMode: "sequential",
+                                }))
+                              }
+                              className="text-indigo-600"
+                            />
+                            <span>按选中顺序自动顺延卷序，从第</span>
+                          </label>
+                          <input
+                            type="number"
+                            min="1"
+                            step="1"
+                            disabled={batchValues.seriesOrderMode !== "sequential"}
+                            value={batchValues.seriesStartOrder}
+                            onChange={(e) =>
+                              setBatchValues((p) => ({
+                                ...p,
+                                seriesStartOrder: e.target.value,
+                              }))
+                            }
+                            aria-label="批量编排丛书起始卷序"
+                            className="w-16 rounded-md border border-slate-200 px-2 py-1 text-xs disabled:bg-slate-100"
+                          />
+                          <span className="text-xs text-slate-500">卷开始</span>
+                          <label className="inline-flex cursor-pointer items-center gap-1.5">
+                            <input
+                              type="radio"
+                              name="batch-series-order-mode"
+                              checked={batchValues.seriesOrderMode === "keep"}
+                              onChange={() =>
+                                setBatchValues((p) => ({
+                                  ...p,
+                                  seriesOrderMode: "keep",
+                                }))
+                              }
+                              className="text-indigo-600"
+                            />
+                            <span>保留各书原卷序</span>
+                          </label>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 3. Publisher & Publish Date */}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={batchFields.publisher}
+                        onChange={(e) =>
+                          setBatchFields((p) => ({
+                            ...p,
+                            publisher: e.target.checked,
+                          }))
+                        }
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>修改出版社</span>
+                    </label>
+                    {batchFields.publisher && (
+                      <input
+                        type="text"
+                        value={batchValues.publisher}
+                        onChange={(e) =>
+                          setBatchValues((p) => ({
+                            ...p,
+                            publisher: e.target.value,
+                          }))
+                        }
+                        placeholder="留空则清空出版社"
+                        aria-label="批量设置出版社"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                      />
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={batchFields.publishDate}
+                        onChange={(e) =>
+                          setBatchFields((p) => ({
+                            ...p,
+                            publishDate: e.target.checked,
+                          }))
+                        }
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>修改出版日期</span>
+                    </label>
+                    {batchFields.publishDate && (
+                      <input
+                        type="date"
+                        value={batchValues.publishDate}
+                        onChange={(e) =>
+                          setBatchValues((p) => ({
+                            ...p,
+                            publishDate: e.target.value,
+                          }))
+                        }
+                        aria-label="批量设置出版日期"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* 4. Category & Rating */}
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={batchFields.category}
+                        onChange={(e) =>
+                          setBatchFields((p) => ({
+                            ...p,
+                            category: e.target.checked,
+                          }))
+                        }
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>修改所属分类</span>
+                    </label>
+                    {batchFields.category && (
+                      <select
+                        value={batchValues.categoryId}
+                        onChange={(e) =>
+                          setBatchValues((p) => ({
+                            ...p,
+                            categoryId: e.target.value,
+                          }))
+                        }
+                        aria-label="批量设置分类"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                      >
+                        <option value="">未分类（清空分类）</option>
+                        {categoryOptions.map((opt) => (
+                          <option key={opt.id} value={opt.id}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                      <input
+                        type="checkbox"
+                        checked={batchFields.rating}
+                        onChange={(e) =>
+                          setBatchFields((p) => ({
+                            ...p,
+                            rating: e.target.checked,
+                          }))
+                        }
+                        className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                      />
+                      <span>修改评分（0–10）</span>
+                    </label>
+                    {batchFields.rating && (
+                      <input
+                        type="number"
+                        min="0"
+                        max="10"
+                        step="0.1"
+                        value={batchValues.rating}
+                        onChange={(e) =>
+                          setBatchValues((p) => ({
+                            ...p,
+                            rating: e.target.value,
+                          }))
+                        }
+                        placeholder="留空则清空评分"
+                        aria-label="批量设置评分"
+                        className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                      />
+                    )}
+                  </div>
+                </div>
+
+                {/* 5. Read Status */}
+                <div className="space-y-1.5">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={batchFields.readStatus}
+                      onChange={(e) =>
+                        setBatchFields((p) => ({
+                          ...p,
+                          readStatus: e.target.checked,
+                        }))
+                      }
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>修改阅读状态</span>
+                  </label>
+                  {batchFields.readStatus && (
+                    <select
+                      value={batchValues.readStatus}
+                      onChange={(e) =>
+                        setBatchValues((p) => ({
+                          ...p,
+                          readStatus: e.target.value as BookReadStatus,
+                        }))
+                      }
+                      aria-label="批量设置阅读状态"
+                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                    >
+                      {BOOK_READ_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {READ_STATUS_LABELS[st]}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+                </div>
+
+                {/* 6. Tags */}
+                <div className="space-y-1.5">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={batchFields.tags}
+                      onChange={(e) =>
+                        setBatchFields((p) => ({ ...p, tags: e.target.checked }))
+                      }
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>修改标签</span>
+                  </label>
+                  {batchFields.tags && (
+                    <div className="space-y-2 rounded-lg border border-slate-200 bg-white p-3">
+                      <div className="flex flex-wrap gap-3 text-xs text-slate-700">
+                        {[
+                          { value: "append", label: "追加标签（保留原标签）" },
+                          { value: "replace", label: "替换全部标签" },
+                          { value: "clear", label: "清空全部标签" },
+                        ].map((opt) => (
+                          <label
+                            key={opt.value}
+                            className="inline-flex cursor-pointer items-center gap-1.5"
+                          >
+                            <input
+                              type="radio"
+                              name="batch-tags-mode"
+                              checked={batchValues.tagsMode === opt.value}
+                              onChange={() =>
+                                setBatchValues((p) => ({
+                                  ...p,
+                                  tagsMode: opt.value as
+                                    | "append"
+                                    | "replace"
+                                    | "clear",
+                                }))
+                              }
+                              className="text-indigo-600"
+                            />
+                            <span>{opt.label}</span>
+                          </label>
+                        ))}
+                      </div>
+                      {batchValues.tagsMode !== "clear" && (
+                        <input
+                          type="text"
+                          value={batchValues.tagsInput}
+                          onChange={(e) =>
+                            setBatchValues((p) => ({
+                              ...p,
+                              tagsInput: e.target.value,
+                            }))
+                          }
+                          placeholder="输入标签，用逗号分隔，例如：科幻, 雨果奖"
+                          aria-label="批量设置标签"
+                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                        />
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* 7. Visibility */}
+                <div className="space-y-1.5">
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-semibold text-slate-800">
+                    <input
+                      type="checkbox"
+                      checked={batchFields.visibility}
+                      onChange={(e) =>
+                        setBatchFields((p) => ({
+                          ...p,
+                          visibility: e.target.checked,
+                        }))
+                      }
+                      className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                    />
+                    <span>修改可见性策略</span>
+                  </label>
+                  {batchFields.visibility && (
+                    <div className="space-y-3 rounded-lg border border-slate-200 bg-white p-3">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                        {BOOK_VISIBILITIES.map((vis) => (
+                          <label
+                            key={vis}
+                            className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+                              batchValues.visibility === vis
+                                ? "border-indigo-500 bg-indigo-50 text-indigo-900"
+                                : "border-slate-200 bg-white text-slate-700"
+                            }`}
+                          >
+                            <input
+                              type="radio"
+                              name="batch-book-visibility"
+                              value={vis}
+                              checked={batchValues.visibility === vis}
+                              onChange={() =>
+                                setBatchValues((p) => ({
+                                  ...p,
+                                  visibility: vis,
+                                }))
+                              }
+                              className="text-indigo-600"
+                            />
+                            <span>{VISIBILITY_LABELS[vis]}</span>
+                          </label>
+                        ))}
+                      </div>
+
+                      {batchValues.visibility === "RESTRICTED" && (
+                        <div className="space-y-2 border-t border-slate-100 pt-2.5">
+                          <div className="text-xs font-semibold text-indigo-900">
+                            勾选授权读者（已选 {batchValues.allowedUserIds.length} 人）
+                          </div>
+                          <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                            {nonAdminUsers.map((u) => {
+                              const checked = batchValues.allowedUserIds.includes(
+                                u.id
+                              );
+                              return (
+                                <label
+                                  key={u.id}
+                                  className={`flex cursor-pointer items-center gap-2 rounded-md border px-2.5 py-1.5 text-xs ${
+                                    checked
+                                      ? "border-indigo-300 bg-indigo-50 text-indigo-900"
+                                      : "border-slate-200 bg-white text-slate-700"
+                                  }`}
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() =>
+                                      setBatchValues((p) => ({
+                                        ...p,
+                                        allowedUserIds: checked
+                                          ? p.allowedUserIds.filter(
+                                              (id) => id !== u.id
+                                            )
+                                          : [...p.allowedUserIds, u.id],
+                                      }))
+                                    }
+                                    className="rounded border-slate-300 text-indigo-600"
+                                  />
+                                  <span className="truncate font-medium">
+                                    {u.displayName}
+                                  </span>
+                                  <span className="text-slate-400">
+                                    @{u.username}
+                                  </span>
+                                </label>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2.5 border-t border-slate-200 pt-4">
+                <button
+                  type="button"
+                  onClick={() => setBatchModalOpen(false)}
+                  disabled={batchSaving}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={batchSaving}
+                  className="rounded-lg bg-indigo-600 px-5 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {batchSaving
+                    ? "批量保存中..."
+                    : `保存批量修改 (${selectedBookIds.length} 本)`}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Public Request Review Modal */}
+      {reviewTarget && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label={
+            reviewTarget.action === "approve"
+              ? "审核通过公开申请"
+              : "驳回公开申请"
+          }
+        >
+          <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-2xl">
+            <h3 className="text-base font-bold text-slate-900">
+              {reviewTarget.action === "approve"
+                ? "确认通过公开申请？"
+                : "确认驳回公开申请？"}
+            </h3>
+            <p className="mt-2 text-sm text-slate-600">
+              {reviewTarget.action === "approve" ? (
+                <>
+                  审核通过后，《
+                  <span className="font-semibold">
+                    {reviewTarget.book.title}
+                  </span>
+                  》的可见性将变更为「公开」，全体正常读者均可在书库中阅读。
+                </>
+              ) : (
+                <>
+                  驳回后，《
+                  <span className="font-semibold">
+                    {reviewTarget.book.title}
+                  </span>
+                  》将保持当前非公开状态，仅已有可见权限的读者可阅读。
+                </>
+              )}
+            </p>
+
+            <form onSubmit={handleConfirmReview} className="mt-4 space-y-4">
+              {reviewError && (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-700"
+                >
+                  {reviewError}
+                </div>
+              )}
+              <div>
+                <label
+                  htmlFor="review-note"
+                  className="mb-1 block text-xs font-semibold text-slate-700"
+                >
+                  审核备注（可选，驳回时建议填写原因）
+                </label>
+                <textarea
+                  id="review-note"
+                  rows={3}
+                  value={reviewNote}
+                  onChange={(e) => setReviewNote(e.target.value)}
+                  placeholder={
+                    reviewTarget.action === "approve"
+                      ? "例如：书目合规，欢迎分享"
+                      : "例如：封面或元数据不完整，请补充后重新申请"
+                  }
+                  className="w-full rounded-lg border border-slate-200 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                />
+              </div>
+              <div className="flex justify-end gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => setReviewTarget(null)}
+                  disabled={reviewBusy}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50"
+                >
+                  取消
+                </button>
+                <button
+                  type="submit"
+                  disabled={reviewBusy}
+                  className={`rounded-lg px-4 py-2 text-sm font-medium text-white disabled:opacity-50 ${
+                    reviewTarget.action === "approve"
+                      ? "bg-emerald-600 hover:bg-emerald-700"
+                      : "bg-rose-600 hover:bg-rose-700"
+                  }`}
+                >
+                  {reviewBusy
+                    ? "提交中..."
+                    : reviewTarget.action === "approve"
+                      ? "确认通过并公开"
+                      : "确认驳回"}
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

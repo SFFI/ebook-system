@@ -8,11 +8,14 @@ import {
   BookOpen,
   Calendar,
   Check,
+  Clock,
   Edit3,
   FileText,
   Folder,
+  Globe,
   Hash,
   Layers,
+  Lock,
   Plus,
   Star,
   Trash2,
@@ -36,9 +39,10 @@ interface BookDetailClientProps {
   seriesVolumes: BookItem[];
   notes: ReadingNoteItem[];
   isAdmin: boolean;
+  isAuthenticated?: boolean;
 }
 
-function buildNoteJumpHref(bookId: number, note: ReadingNoteItem): string {
+function buildNoteJumpHref(bookPublicId: string, note: ReadingNoteItem): string {
   const params = new URLSearchParams();
   if (typeof note.location.chapterIndex === "number") {
     params.set("ch", String(note.location.chapterIndex));
@@ -47,7 +51,7 @@ function buildNoteJumpHref(bookId: number, note: ReadingNoteItem): string {
     params.set("page", String(note.location.pageNumber));
   }
   const qs = params.toString();
-  return qs ? `/read/${bookId}?${qs}` : `/read/${bookId}`;
+  return qs ? `/read/${bookPublicId}?${qs}` : `/read/${bookPublicId}`;
 }
 
 function formatNoteLocation(note: ReadingNoteItem): string {
@@ -68,6 +72,7 @@ export function BookDetailClient({
   seriesVolumes,
   notes,
   isAdmin,
+  isAuthenticated = true,
 }: BookDetailClientProps) {
   const [book, setBook] = useState<BookItem>(initialBook);
   const [busy, setBusy] = useState(false);
@@ -143,6 +148,37 @@ export function BookDetailClient({
     }
   }
 
+  async function handleRequestPublic(action: "request" | "cancel") {
+    setBusy(true);
+    try {
+      const res = await fetch(`/api/books/${book.publicId}/request-public`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action }),
+      });
+      const data = (await res.json()) as {
+        book?: BookItem;
+        error?: string;
+      };
+      if (!res.ok) {
+        showToast(data.error || "操作失败");
+        return;
+      }
+      if (data.book) {
+        setBook((prev) => ({ ...prev, ...data.book }));
+      }
+      showToast(
+        action === "cancel"
+          ? "已撤回公开申请"
+          : "已提交公开申请，待管理员审核"
+      );
+    } catch {
+      showToast("网络请求失败，请稍后重试");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex items-center justify-between">
@@ -172,7 +208,7 @@ export function BookDetailClient({
               seed={book.id}
               className="aspect-[3/4] w-full rounded-xl shadow-md"
             />
-            {progress > 0 && (
+            {isAuthenticated && progress > 0 && (
               <div className="mt-4 rounded-xl border border-slate-100 bg-slate-50 p-3">
                 <div className="mb-1.5 flex items-center justify-between text-xs">
                   <span className="font-medium text-slate-600">阅读进度</span>
@@ -201,6 +237,27 @@ export function BookDetailClient({
               >
                 馆藏状态：{READ_STATUS_LABELS[book.readStatus]}
               </span>
+              {book.visibility === "PUBLIC" ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
+                  <Globe className="h-3 w-3" />
+                  <span>公开书籍</span>
+                </span>
+              ) : book.publishRequestStatus === "PENDING" ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-700">
+                  <Clock className="h-3 w-3" />
+                  <span>公开审核中</span>
+                </span>
+              ) : book.publishRequestStatus === "REJECTED" ? (
+                <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-xs font-medium text-rose-700">
+                  <Lock className="h-3 w-3" />
+                  <span>公开申请未通过</span>
+                </span>
+              ) : (
+                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-xs font-medium text-slate-600">
+                  <Lock className="h-3 w-3" />
+                  <span>非公开 · 仅授权可见</span>
+                </span>
+              )}
               {book.rating !== null && book.rating !== undefined && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-700">
                   <Star className="h-3.5 w-3.5 fill-amber-400 text-amber-400" />
@@ -236,55 +293,81 @@ export function BookDetailClient({
             {/* Action Bar */}
             <div className="mt-6 flex flex-wrap items-center gap-3">
               <Link
-                href={`/read/${book.id}`}
+                href={`/read/${book.publicId}`}
                 className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-indigo-700"
               >
                 <BookOpen className="h-4 w-4" />
                 <span>
-                  {progress > 0 ? `继续阅读 (${progress}%)` : "开始阅读"}
+                  {isAuthenticated && progress > 0
+                    ? `继续阅读 (${progress}%)`
+                    : "开始阅读"}
                 </span>
               </Link>
 
-              {isOnShelf ? (
-                <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5">
-                  <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800">
-                    <Check className="h-3.5 w-3.5" />
-                    已在书架
-                  </span>
-                  <select
-                    aria-label="修改书架状态"
-                    disabled={busy}
-                    value={book.shelfStatus ?? "WANT_TO_READ"}
-                    onChange={(e) =>
-                      handleChangeShelfStatus(e.target.value as ShelfStatus)
-                    }
-                    className="rounded-md border border-emerald-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-                  >
-                    {SHELF_STATUSES.map((st) => (
-                      <option key={st} value={st}>
-                        {SHELF_STATUS_LABELS[st]}
-                      </option>
-                    ))}
-                  </select>
+              {isAuthenticated &&
+                (isOnShelf ? (
+                  <div className="flex flex-wrap items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5">
+                    <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-800">
+                      <Check className="h-3.5 w-3.5" />
+                      已在书架
+                    </span>
+                    <select
+                      aria-label="修改书架状态"
+                      disabled={busy}
+                      value={book.shelfStatus ?? "WANT_TO_READ"}
+                      onChange={(e) =>
+                        handleChangeShelfStatus(e.target.value as ShelfStatus)
+                      }
+                      className="rounded-md border border-emerald-200 bg-white px-2 py-1 text-xs font-medium text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                    >
+                      {SHELF_STATUSES.map((st) => (
+                        <option key={st} value={st}>
+                          {SHELF_STATUS_LABELS[st]}
+                        </option>
+                      ))}
+                    </select>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={handleRemoveShelf}
+                      className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>移出书架</span>
+                    </button>
+                  </div>
+                ) : (
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={handleRemoveShelf}
-                    className="inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-rose-600 hover:bg-rose-50"
+                    onClick={handleAddShelf}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-60"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>移出书架</span>
+                    <Plus className="h-4 w-4" />
+                    <span>{busy ? "处理中..." : "加入书架"}</span>
                   </button>
-                </div>
-              ) : (
+                ))}
+
+              {isAuthenticated && book.visibility !== "PUBLIC" && (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={handleAddShelf}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-60"
+                  onClick={() =>
+                    handleRequestPublic(
+                      book.publishRequestStatus === "PENDING"
+                        ? "cancel"
+                        : "request"
+                    )
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2.5 text-sm font-medium transition-colors disabled:opacity-60 ${
+                    book.publishRequestStatus === "PENDING"
+                      ? "border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100"
+                      : "border-indigo-200 bg-white text-indigo-700 hover:bg-indigo-50"
+                  }`}
                 >
-                  <Plus className="h-4 w-4" />
-                  <span>{busy ? "处理中..." : "加入书架"}</span>
+                  {book.publishRequestStatus === "PENDING"
+                    ? "撤回公开申请"
+                    : "申请公开到书库"}
                 </button>
               )}
 
@@ -442,7 +525,7 @@ export function BookDetailClient({
                         )}
                       </div>
                       <Link
-                        href={`/books/${vol.id}`}
+                        href={`/books/${vol.publicId}`}
                         className="mt-1 block truncate font-serif text-sm font-bold text-slate-900 hover:text-indigo-700"
                       >
                         {vol.title}
@@ -450,16 +533,16 @@ export function BookDetailClient({
                       <p className="text-xs text-slate-500">
                         {vol.author}
                         {vol.rating ? ` · 评分 ${formatRating(vol.rating)}` : ""}
-                        {volProgress > 0 ? ` · 已读 ${volProgress}%` : ""}
+                        {isAuthenticated && volProgress > 0 ? ` · 已读 ${volProgress}%` : ""}
                       </p>
                     </div>
                   </div>
                   <Link
-                    href={`/read/${vol.id}`}
+                    href={`/read/${vol.publicId}`}
                     className="inline-flex shrink-0 items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700"
                   >
                     <BookOpen className="h-3.5 w-3.5" />
-                    <span>{volProgress > 0 ? "继续阅读" : "阅读"}</span>
+                    <span>{isAuthenticated && volProgress > 0 ? "继续阅读" : "阅读"}</span>
                   </Link>
                 </div>
               );
@@ -468,69 +551,71 @@ export function BookDetailClient({
         </section>
       )}
 
-      {/* Personal Notes for This Book */}
-      <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <BookMarked className="h-5 w-5 text-indigo-600" />
-            <h2 className="font-serif text-lg font-bold text-slate-900">
-              本书书签与笔记（{notes.length}）
-            </h2>
+      {/* Personal Notes for This Book (Authenticated Users Only) */}
+      {isAuthenticated && (
+        <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm">
+          <div className="mb-4 flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BookMarked className="h-5 w-5 text-indigo-600" />
+              <h2 className="font-serif text-lg font-bold text-slate-900">
+                本书书签与笔记（{notes.length}）
+              </h2>
+            </div>
+            <Link
+              href={`/read/${book.publicId}`}
+              className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
+            >
+              进入阅读页记笔记 →
+            </Link>
           </div>
-          <Link
-            href={`/read/${book.id}`}
-            className="text-xs font-medium text-indigo-600 hover:text-indigo-800"
-          >
-            进入阅读页记笔记 →
-          </Link>
-        </div>
 
-        {notes.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-8 text-center text-sm text-slate-500">
-            尚未为本书添加书签或笔记，在阅读页点击「添加书签」或「新增笔记」即可记录灵感。
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            {notes.map((note) => {
-              const colorStyle = NOTE_COLOR_STYLES[note.color];
-              return (
-                <div
-                  key={note.id}
-                  className={`rounded-xl border p-4 ${colorStyle.bg} ${colorStyle.border}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className={`h-2.5 w-2.5 rounded-full ${colorStyle.dot}`}
-                      />
-                      <span className="rounded bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
-                        {NOTE_TYPE_LABELS[note.type]}
-                      </span>
-                      <span className="text-xs text-slate-500">
-                        {formatNoteLocation(note)}
-                      </span>
+          {notes.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-4 py-8 text-center text-sm text-slate-500">
+              尚未为本书添加书签或笔记，在阅读页点击「添加书签」或「新增笔记」即可记录灵感。
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+              {notes.map((note) => {
+                const colorStyle = NOTE_COLOR_STYLES[note.color];
+                return (
+                  <div
+                    key={note.id}
+                    className={`rounded-xl border p-4 ${colorStyle.bg} ${colorStyle.border}`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`h-2.5 w-2.5 rounded-full ${colorStyle.dot}`}
+                        />
+                        <span className="rounded bg-white/80 px-2 py-0.5 text-[11px] font-semibold text-slate-700">
+                          {NOTE_TYPE_LABELS[note.type]}
+                        </span>
+                        <span className="text-xs text-slate-500">
+                          {formatNoteLocation(note)}
+                        </span>
+                      </div>
+                      <Link
+                        href={buildNoteJumpHref(book.publicId, note)}
+                        className="text-xs font-medium text-indigo-700 hover:underline"
+                      >
+                        跳转阅读 →
+                      </Link>
                     </div>
-                    <Link
-                      href={buildNoteJumpHref(book.id, note)}
-                      className="text-xs font-medium text-indigo-700 hover:underline"
-                    >
-                      跳转阅读 →
-                    </Link>
+                    {note.selectedText && (
+                      <blockquote className="mt-2.5 border-l-2 border-slate-400/60 pl-2.5 text-xs italic text-slate-600">
+                        “{note.selectedText}”
+                      </blockquote>
+                    )}
+                    <p className="mt-2 whitespace-pre-line text-sm text-slate-800">
+                      {note.content}
+                    </p>
                   </div>
-                  {note.selectedText && (
-                    <blockquote className="mt-2.5 border-l-2 border-slate-400/60 pl-2.5 text-xs italic text-slate-600">
-                      “{note.selectedText}”
-                    </blockquote>
-                  )}
-                  <p className="mt-2 whitespace-pre-line text-sm text-slate-800">
-                    {note.content}
-                  </p>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </section>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
     </div>
   );
 }

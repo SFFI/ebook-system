@@ -6,7 +6,13 @@ import { parsePdfBuffer } from "./pdf";
 import { parseMobiBuffer } from "./mobi";
 
 export { parseEpubBuffer, parseEpubMetadataOnly } from "./epub";
-export { parseTxtBuffer } from "./txt";
+export {
+  buildTxtBookIndex,
+  parseTxtBuffer,
+  parseTxtMetadataOnly,
+  MAX_TXT_CHUNK_CHARS,
+  type TxtBookIndex,
+} from "./txt";
 export { parseMarkdownBuffer } from "./markdown";
 export { parsePdfBuffer } from "./pdf";
 export {

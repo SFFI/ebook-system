@@ -27,6 +27,9 @@ export function listShelfForUser(
   status?: ShelfStatus,
   db?: DatabaseSync
 ): ShelfBookItem[] {
+  if (user.id <= 0) {
+    return [];
+  }
   const conn = db ?? getDb();
   const accessibleIds = getAccessibleBookIdsForUser(user, conn);
   if (accessibleIds !== null && accessibleIds.length === 0) {
@@ -51,6 +54,7 @@ export function listShelfForUser(
         b.*,
         c.name AS category_name,
         s.title AS series_title,
+        u.display_name AS uploader_name,
         si.status AS shelf_status,
         si.added_at AS shelf_added_at,
         si.updated_at AS shelf_updated_at,
@@ -60,6 +64,7 @@ export function listShelfForUser(
       INNER JOIN books b ON b.id = si.book_id
       LEFT JOIN categories c ON c.id = b.category_id
       LEFT JOIN series s ON s.id = b.series_id
+      LEFT JOIN users u ON u.id = b.uploaded_by
       LEFT JOIN reading_progress rp ON rp.book_id = b.id AND rp.user_id = si.user_id
       WHERE ${conditions.join(" AND ")}
       ORDER BY si.updated_at DESC`
@@ -177,6 +182,9 @@ export function listProgressForUser(
   location: ReadingLocation;
   lastReadAt: string;
 }> {
+  if (user.id <= 0) {
+    return [];
+  }
   const conn = db ?? getDb();
   const accessibleIds = getAccessibleBookIdsForUser(user, conn);
   if (accessibleIds !== null && accessibleIds.length === 0) {
@@ -289,6 +297,9 @@ export function listNotesForUser(
   filters?: { bookId?: number; type?: NoteType },
   db?: DatabaseSync
 ): ReadingNoteItem[] {
+  if (user.id <= 0) {
+    return [];
+  }
   const conn = db ?? getDb();
   const accessibleIds = getAccessibleBookIdsForUser(user, conn);
   if (accessibleIds !== null && accessibleIds.length === 0) {
@@ -315,6 +326,7 @@ export function listNotesForUser(
     .prepare(
       `SELECT
         n.*,
+        b.public_id AS book_public_id,
         b.title AS book_title,
         b.author AS book_author
       FROM reading_notes n
@@ -323,12 +335,17 @@ export function listNotesForUser(
       ORDER BY n.updated_at DESC, n.id DESC`
     )
     .all(...params) as unknown as Array<
-    ReadingNoteRecord & { book_title: string; book_author: string }
+    ReadingNoteRecord & {
+      book_public_id: string;
+      book_title: string;
+      book_author: string;
+    }
   >;
 
   return rows.map((n) => ({
     id: n.id,
     bookId: n.book_id,
+    bookPublicId: n.book_public_id,
     bookTitle: n.book_title,
     bookAuthor: n.book_author,
     type: n.type,
@@ -401,6 +418,7 @@ export function createReadingNote(
     note: {
       id: Number(res.lastInsertRowid),
       bookId: input.bookId,
+      bookPublicId: access.book.public_id,
       bookTitle: access.book.title,
       bookAuthor: access.book.author,
       type,
@@ -432,13 +450,17 @@ export function updateReadingNote(
   const conn = db ?? getDb();
   const existing = conn
     .prepare(
-      `SELECT n.*, b.title AS book_title, b.author AS book_author
+      `SELECT n.*, b.public_id AS book_public_id, b.title AS book_title, b.author AS book_author
        FROM reading_notes n
        INNER JOIN books b ON b.id = n.book_id
        WHERE n.id = ? AND n.user_id = ?`
     )
     .get(noteId, user.id) as
-    | (ReadingNoteRecord & { book_title: string; book_author: string })
+    | (ReadingNoteRecord & {
+        book_public_id: string;
+        book_title: string;
+        book_author: string;
+      })
     | undefined;
 
   if (!existing) return { status: "not_found" };
@@ -491,6 +513,7 @@ export function updateReadingNote(
     note: {
       id: existing.id,
       bookId: existing.book_id,
+      bookPublicId: existing.book_public_id,
       bookTitle: existing.book_title,
       bookAuthor: existing.book_author,
       type: nextType,
@@ -585,9 +608,20 @@ export function getAdminDashboardStats(db?: DatabaseSync) {
         .books
     : [];
 
+  const pendingPublishRequests = Number(
+    (
+      conn
+        .prepare(
+          "SELECT COUNT(*) AS cnt FROM books WHERE publish_request_status = 'PENDING'"
+        )
+        .get() as { cnt: number }
+    ).cnt
+  );
+
   return {
     totalBooks,
     visibilityCounts,
+    pendingPublishRequests,
     formatCounts,
     totalUsers,
     activeUsers,

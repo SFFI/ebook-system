@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -68,6 +69,7 @@ function migrateBooksFormatConstraintIfNeeded(db: DatabaseSync): void {
       db.exec(`
         CREATE TABLE books__mobi_migrated (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
+          public_id TEXT,
           title TEXT NOT NULL,
           subtitle TEXT,
           author TEXT NOT NULL,
@@ -90,23 +92,37 @@ function migrateBooksFormatConstraintIfNeeded(db: DatabaseSync): void {
           cover_source TEXT NOT NULL DEFAULT 'GENERATED' CHECK (cover_source IN ('UPLOAD', 'EPUB', 'GENERATED')),
           visibility TEXT NOT NULL DEFAULT 'PUBLIC' CHECK (visibility IN ('PUBLIC', 'RESTRICTED', 'PRIVATE')),
           uploaded_by INTEGER,
+          publish_request_status TEXT NOT NULL DEFAULT 'NONE' CHECK (publish_request_status IN ('NONE', 'PENDING', 'APPROVED', 'REJECTED')),
+          publish_requested_by INTEGER,
+          publish_requested_at TEXT,
+          publish_reviewed_by INTEGER,
+          publish_reviewed_at TEXT,
+          publish_review_note TEXT,
           created_at TEXT NOT NULL,
           updated_at TEXT NOT NULL,
           FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE SET NULL,
           FOREIGN KEY (series_id) REFERENCES series(id) ON DELETE SET NULL,
-          FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL
+          FOREIGN KEY (uploaded_by) REFERENCES users(id) ON DELETE SET NULL,
+          FOREIGN KEY (publish_requested_by) REFERENCES users(id) ON DELETE SET NULL,
+          FOREIGN KEY (publish_reviewed_by) REFERENCES users(id) ON DELETE SET NULL
         );
         INSERT INTO books__mobi_migrated (
-          id, title, subtitle, author, rating, publisher, publish_date, isbn,
+          id, public_id, title, subtitle, author, rating, publisher, publish_date, isbn,
           format, read_status, tags_json, category_id, series_id, series_order,
           summary, file_path, file_size, file_hash, file_fingerprint, cover_path,
-          cover_source, visibility, uploaded_by, created_at, updated_at
+          cover_source, visibility, uploaded_by,
+          publish_request_status, publish_requested_by, publish_requested_at,
+          publish_reviewed_by, publish_reviewed_at, publish_review_note,
+          created_at, updated_at
         )
         SELECT
-          id, title, subtitle, author, rating, publisher, publish_date, isbn,
+          id, public_id, title, subtitle, author, rating, publisher, publish_date, isbn,
           format, read_status, tags_json, category_id, series_id, series_order,
           summary, file_path, file_size, file_hash, file_fingerprint, cover_path,
-          cover_source, visibility, uploaded_by, created_at, updated_at
+          cover_source, visibility, uploaded_by,
+          publish_request_status, publish_requested_by, publish_requested_at,
+          publish_reviewed_by, publish_reviewed_at, publish_review_note,
+          created_at, updated_at
         FROM books;
         DROP TABLE books;
         ALTER TABLE books__mobi_migrated RENAME TO books;
@@ -127,19 +143,66 @@ export function initSchema(db: DatabaseSync): void {
     .prepare("PRAGMA table_info(books)")
     .all() as { name: string }[];
   const colNames = new Set(bookCols.map((c) => c.name));
+  if (!colNames.has("public_id")) {
+    db.exec("ALTER TABLE books ADD COLUMN public_id TEXT");
+  }
   if (!colNames.has("file_hash")) {
     db.exec("ALTER TABLE books ADD COLUMN file_hash TEXT");
   }
   if (!colNames.has("file_fingerprint")) {
     db.exec("ALTER TABLE books ADD COLUMN file_fingerprint TEXT");
   }
+  if (!colNames.has("publish_request_status")) {
+    db.exec(
+      "ALTER TABLE books ADD COLUMN publish_request_status TEXT NOT NULL DEFAULT 'NONE' CHECK (publish_request_status IN ('NONE', 'PENDING', 'APPROVED', 'REJECTED'))"
+    );
+  }
+  if (!colNames.has("publish_requested_by")) {
+    db.exec("ALTER TABLE books ADD COLUMN publish_requested_by INTEGER");
+  }
+  if (!colNames.has("publish_requested_at")) {
+    db.exec("ALTER TABLE books ADD COLUMN publish_requested_at TEXT");
+  }
+  if (!colNames.has("publish_reviewed_by")) {
+    db.exec("ALTER TABLE books ADD COLUMN publish_reviewed_by INTEGER");
+  }
+  if (!colNames.has("publish_reviewed_at")) {
+    db.exec("ALTER TABLE books ADD COLUMN publish_reviewed_at TEXT");
+  }
+  if (!colNames.has("publish_review_note")) {
+    db.exec("ALTER TABLE books ADD COLUMN publish_review_note TEXT");
+  }
   migrateBooksFormatConstraintIfNeeded(db);
+  const missingPublicIdRows = db
+    .prepare(
+      "SELECT id FROM books WHERE public_id IS NULL OR TRIM(public_id) = ''"
+    )
+    .all() as { id: number }[];
+  if (missingPublicIdRows.length > 0) {
+    const updatePublicId = db.prepare(
+      "UPDATE books SET public_id = ? WHERE id = ?"
+    );
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      for (const row of missingPublicIdRows) {
+        updatePublicId.run(crypto.randomUUID(), row.id);
+      }
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
+  }
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_category_id ON books(category_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_series_id ON books(series_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_visibility ON books(visibility)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_format ON books(format)");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS idx_books_public_id ON books(public_id)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_file_hash ON books(file_hash)");
   db.exec("CREATE INDEX IF NOT EXISTS idx_books_file_fingerprint ON books(file_fingerprint)");
+  db.exec(
+    "CREATE INDEX IF NOT EXISTS idx_books_publish_request_status ON books(publish_request_status)"
+  );
 }
 
 export function resetDbForPath(dbPath: string): void {

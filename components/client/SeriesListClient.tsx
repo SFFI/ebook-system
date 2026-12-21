@@ -16,9 +16,13 @@ export interface SeriesListCardItem extends SeriesSummary {
 
 interface SeriesListClientProps {
   items: SeriesListCardItem[];
+  isAuthenticated?: boolean;
 }
 
-export function SeriesListClient({ items }: SeriesListClientProps) {
+export function SeriesListClient({
+  items,
+  isAuthenticated = true,
+}: SeriesListClientProps) {
   const [keyword, setKeyword] = useState("");
 
   const q = keyword.trim().toLowerCase();
@@ -121,27 +125,36 @@ export function SeriesListClient({ items }: SeriesListClientProps) {
                   </p>
 
                   {/* Series Reading Progress */}
-                  <div className="mt-auto pt-4">
-                    <div className="mb-1 flex items-center justify-between text-xs">
-                      <span className="text-slate-500">
-                        个人阅读进度（已读 {finished} / 在阅 {started} / 共 {total} 卷）
-                      </span>
-                      <span className="font-semibold text-indigo-600">
-                        {displayPercent}%
-                      </span>
-                    </div>
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
-                      <div
-                        className="h-full rounded-full bg-indigo-600 transition-all"
-                        style={{ width: `${displayPercent}%` }}
-                      />
-                    </div>
+                  {isAuthenticated ? (
+                    <div className="mt-auto pt-4">
+                      <div className="mb-1 flex items-center justify-between text-xs">
+                        <span className="text-slate-500">
+                          个人阅读进度（已读 {finished} / 在阅 {started} / 共 {total} 卷）
+                        </span>
+                        <span className="font-semibold text-indigo-600">
+                          {displayPercent}%
+                        </span>
+                      </div>
+                      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                        <div
+                          className="h-full rounded-full bg-indigo-600 transition-all"
+                          style={{ width: `${displayPercent}%` }}
+                        />
+                      </div>
 
-                    <div className="mt-3 flex items-center justify-end text-xs font-medium text-indigo-600 group-hover:translate-x-0.5 transition-transform">
-                      <span>查看卷册目录</span>
-                      <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                      <div className="mt-3 flex items-center justify-end text-xs font-medium text-indigo-600 group-hover:translate-x-0.5 transition-transform">
+                        <span>查看卷册目录</span>
+                        <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                      </div>
                     </div>
-                  </div>
+                  ) : (
+                    <div className="mt-auto pt-4">
+                      <div className="flex items-center justify-end text-xs font-medium text-indigo-600 group-hover:translate-x-0.5 transition-transform">
+                        <span>查看卷册目录</span>
+                        <ArrowRight className="ml-1 h-3.5 w-3.5" />
+                      </div>
+                    </div>
+                  )}
                 </div>
               </Link>
             );

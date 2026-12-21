@@ -12,7 +12,7 @@ import {
   listCategoriesForUser,
   updateCategory,
 } from "../lib/categories";
-import { createSeries, deleteSeries, listSeriesForUser, updateSeries } from "../lib/series";
+import { createSeries, deleteSeries, listSeriesForUser, updateSeries, addBooksToSeriesInOrder } from "../lib/series";
 import {
   clearBookContentCache,
   createBookRecord,
@@ -20,9 +20,11 @@ import {
   getBookDetailForUser,
   getBookFileForUser,
   getBookReaderPayload,
+  getBookTxtChapter,
   listBooksForUser,
   setBookVisibilityAndAccess,
   updateBookRecord,
+  batchUpdateBooks,
 } from "../lib/books";
 import {
   createReadingNote,
@@ -169,10 +171,13 @@ describe("T4 Business Services & Permission Isolation Integration", () => {
       db
     );
 
-    // Verify visibility isolation in listBooksForUser
+    // Verify visibility isolation in listBooksForUser (and filePath is admin-only)
     const adminBooks = listBooksForUser(adminUser, {}, db).books;
     const r1Books = listBooksForUser(reader1, {}, db).books;
     const r2Books = listBooksForUser(reader2, {}, db).books;
+
+    expect(adminBooks.every((b) => b.filePath?.startsWith("data/books/"))).toBe(true);
+    expect(r1Books.every((b) => b.filePath === undefined)).toBe(true);
 
     expect(adminBooks.map((b) => b.id)).toEqual(
       expect.arrayContaining([bookPublic.id, bookRestricted.id, bookPrivate.id])
@@ -196,8 +201,13 @@ describe("T4 Business Services & Permission Isolation Integration", () => {
     const r1ReadRestricted = await getBookReaderPayload(reader1, bookRestricted.id, db);
     expect(r1ReadRestricted.status).toBe("ok");
     if (r1ReadRestricted.status === "ok") {
-      expect(r1ReadRestricted.content.chapters.length).toBe(2);
+      expect(r1ReadRestricted.content.lazyChapters).toBe(true);
+      expect(r1ReadRestricted.content.toc.length).toBe(2);
+      expect(r1ReadRestricted.content.chapters.length).toBe(1);
     }
+    const r1Chapter1 = getBookTxtChapter(reader1, bookRestricted.id, 1, db);
+    expect(r1Chapter1.status).toBe("ok");
+    expect(getBookTxtChapter(reader2, bookRestricted.id, 1, db).status).toBe("forbidden");
 
     const r2ReadRestricted = await getBookReaderPayload(reader2, bookRestricted.id, db);
     expect(r2ReadRestricted.status).toBe("forbidden");
@@ -299,6 +309,9 @@ describe("T4 Business Services & Permission Isolation Integration", () => {
       const updatedR1 = updateReadingNote(reader1, noteRes.note.id, { content: "已复核" }, db);
       expect(updatedR1.status).toBe("ok");
       if (updatedR1.status === "ok") {
+        expect(updatedR1.note.bookPublicId).toBe(bookRestricted.publicId);
+      }
+      if (updatedR1.status === "ok") {
         expect(updatedR1.note.content).toBe("已复核");
       }
       expect(listNotesForUser(reader1, { bookId: bookRestricted.id }, db)).toHaveLength(1);
@@ -306,11 +319,125 @@ describe("T4 Business Services & Permission Isolation Integration", () => {
 
     expect(listProgressForUser(reader1, db).length).toBeGreaterThanOrEqual(1);
 
+    // Test batch ordered volume assignment (order matches input sequence)
+    const extraA = saveBookBuffer(Buffer.from("# A\n正文A", "utf8"), "md");
+    const extraB = saveBookBuffer(Buffer.from("# B\n正文B", "utf8"), "md");
+    const bookA = createBookRecord(
+      {
+        title: "深空三部曲·第三部",
+        author: "张工",
+        format: "MD",
+        filePath: extraA.relativePath,
+        fileSize: extraA.fileSize,
+        visibility: "PUBLIC",
+        uploadedBy: adminUser.id,
+      },
+      db
+    );
+    const bookB = createBookRecord(
+      {
+        title: "深空三部曲·外传",
+        author: "张工",
+        format: "MD",
+        filePath: extraB.relativePath,
+        fileSize: extraB.fileSize,
+        visibility: "PUBLIC",
+        uploadedBy: adminUser.id,
+      },
+      db
+    );
+    // Assign bookB as vol 3 and bookA as vol 4 in one call
+    const batchCount = addBooksToSeriesInOrder(
+      series.id,
+      [
+        { bookId: bookB.id, seriesOrder: 3 },
+        { bookId: bookA.id, seriesOrder: 4 },
+      ],
+      db
+    );
+    expect(batchCount).toBe(2);
+    const orderedVolumes = listBooksForUser(
+      adminUser,
+      { seriesId: series.id, sort: "seriesOrder" },
+      db
+    ).books;
+    expect(orderedVolumes.map((b) => [b.title, b.seriesOrder])).toEqual([
+      ["公开架构指南", 1],
+      ["读者一专属笔记", 2],
+      ["深空三部曲·外传", 3],
+      ["深空三部曲·第三部", 4],
+    ]);
+
+    // Test batchUpdateBooks: bulk update author, publisher, series sequential order, and tag append
+    const origTagsA = listBooksForUser(adminUser, {}, db).books.find(
+      (b) => b.id === bookA.id
+    )!.tags;
+    const batchUpdated = batchUpdateBooks(
+      [bookA.id, bookB.id],
+      {
+        author: "刘批量",
+        publisher: "合集出版社",
+        series: { seriesId: series.id, startOrder: 5 },
+        tags: { mode: "append", values: ["批量修订", "精选"] },
+      },
+      db
+    );
+    expect(batchUpdated).toBe(2);
+    const afterBatch = listBooksForUser(
+      adminUser,
+      { seriesId: series.id, sort: "seriesOrder" },
+      db
+    ).books;
+    const updatedBookA = afterBatch.find((b) => b.id === bookA.id)!;
+    const updatedBookB = afterBatch.find((b) => b.id === bookB.id)!;
+    expect(updatedBookA.author).toBe("刘批量");
+    expect(updatedBookA.publisher).toBe("合集出版社");
+    expect(updatedBookA.seriesOrder).toBe(5);
+    expect(updatedBookA.tags).toEqual(
+      expect.arrayContaining([...origTagsA, "批量修订", "精选"])
+    );
+    expect(updatedBookB.seriesOrder).toBe(6);
+    expect(updatedBookB.tags).toEqual(
+      expect.arrayContaining(["批量修订", "精选"])
+    );
+
+    // Test batchUpdateBooks tag replace, clear, and empty append validation
+    batchUpdateBooks(
+      [bookA.id, bookB.id],
+      { tags: { mode: "replace", values: ["统一替换标签"] } },
+      db
+    );
+    expect(
+      listBooksForUser(adminUser, {}, db).books.find((b) => b.id === bookA.id)!.tags
+    ).toEqual(["统一替换标签"]);
+    expect(
+      listBooksForUser(adminUser, {}, db).books.find((b) => b.id === bookB.id)!.tags
+    ).toEqual(["统一替换标签"]);
+
+    expect(() =>
+      batchUpdateBooks(
+        [bookA.id],
+        { tags: { mode: "append", values: [] } },
+        db
+      )
+    ).toThrow("请至少输入一个需要追加的标签");
+
+    batchUpdateBooks(
+      [bookB.id],
+      { tags: { mode: "clear", values: [] } },
+      db
+    );
+    expect(
+      listBooksForUser(adminUser, {}, db).books.find((b) => b.id === bookB.id)!.tags
+    ).toEqual([]);
+
     // Cleanup book files created in this test
     expect(removeFromShelf(reader1, bookRestricted.id, db)).toBe("removed");
     deleteBookRecord(bookPublic.id, db);
     deleteBookRecord(bookRestricted.id, db);
     deleteBookRecord(bookPrivate.id, db);
+    deleteBookRecord(bookA.id, db);
+    deleteBookRecord(bookB.id, db);
     updateSeries(series.id, { title: "深空三部曲（修订）" }, db);
     deleteSeries(series.id, db);
   });

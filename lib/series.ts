@@ -295,3 +295,62 @@ export function deleteSeries(seriesId: number, db?: DatabaseSync): void {
 
   deleteCoverFile(existing.cover_path);
 }
+
+export interface SeriesVolumeAssignment {
+  bookId: number;
+  seriesOrder: number;
+}
+
+export function addBooksToSeriesInOrder(
+  seriesId: number,
+  assignments: SeriesVolumeAssignment[],
+  db?: DatabaseSync
+): number {
+  const conn = db ?? getDb();
+  const seriesExists = conn
+    .prepare("SELECT id FROM series WHERE id = ?")
+    .get(seriesId) as { id: number } | undefined;
+  if (!seriesExists) {
+    throw new Error("丛书不存在");
+  }
+
+  const deduplicated: SeriesVolumeAssignment[] = [];
+  const seenBookIds = new Set<number>();
+  for (const item of assignments) {
+    if (!Number.isInteger(item.bookId) || item.bookId <= 0) {
+      throw new Error("无效的书籍 ID");
+    }
+    if (!Number.isInteger(item.seriesOrder) || item.seriesOrder < 1) {
+      throw new Error("卷序必须为大于等于 1 的整数");
+    }
+    if (seenBookIds.has(item.bookId)) continue;
+    seenBookIds.add(item.bookId);
+    deduplicated.push(item);
+  }
+
+  if (deduplicated.length === 0) {
+    return 0;
+  }
+
+  const updatedAt = nowIso();
+  let updatedCount = 0;
+
+  withTransaction(conn, () => {
+    const checkBookStmt = conn.prepare("SELECT id FROM books WHERE id = ?");
+    const updateStmt = conn.prepare(
+      "UPDATE books SET series_id = ?, series_order = ?, updated_at = ? WHERE id = ?"
+    );
+    for (const item of deduplicated) {
+      const bookExists = checkBookStmt.get(item.bookId) as
+        | { id: number }
+        | undefined;
+      if (!bookExists) {
+        throw new Error(`书籍不存在（ID: ${item.bookId}）`);
+      }
+      const res = updateStmt.run(seriesId, item.seriesOrder, updatedAt, item.bookId);
+      updatedCount += Number(res.changes);
+    }
+  });
+
+  return updatedCount;
+}

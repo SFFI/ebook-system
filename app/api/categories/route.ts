@@ -1,13 +1,13 @@
 import { NextResponse } from "next/server";
-import { requireApiAdmin, requireApiUser } from "@/lib/auth";
+import { getApiUserOptional, requireApiAdmin } from "@/lib/auth";
 import { createCategory, listCategoriesForUser } from "@/lib/categories";
 import { getDb } from "@/lib/db";
+import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 
 export async function GET(request: Request) {
-  const auth = await requireApiUser(request);
-  if ("errorResponse" in auth) return auth.errorResponse;
+  const user = (await getApiUserOptional(request)) ?? PUBLIC_READER_ACTOR;
 
-  const data = listCategoriesForUser(auth.user, getDb());
+  const data = listCategoriesForUser(user, getDb());
   return NextResponse.json(data);
 }
 

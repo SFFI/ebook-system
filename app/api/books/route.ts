@@ -1,6 +1,6 @@
 import path from "node:path";
 import { NextResponse } from "next/server";
-import { requireApiAdmin, requireApiUser } from "@/lib/auth";
+import { getApiUserOptional, requireApiAdmin } from "@/lib/auth";
 import {
   createBookRecord,
   listBooksForUser,
@@ -8,11 +8,12 @@ import {
   type BookListFilters,
 } from "@/lib/books";
 import { getDb } from "@/lib/db";
+import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 import {
   computeBufferFingerprint,
   computeBufferHash,
 } from "@/lib/import-scanner";
-import { parseEbookBuffer } from "@/lib/parsers";
+import { parseEbookBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
 import {
   deleteBookFile,
   deleteCoverFile,
@@ -26,9 +27,11 @@ import {
   BOOK_FORMATS,
   BOOK_READ_STATUSES,
   BOOK_VISIBILITIES,
+  PUBLISH_REQUEST_STATUSES,
   type BookFormat,
   type BookReadStatus,
   type BookVisibility,
+  type PublishRequestStatus,
 } from "@/lib/types";
 
 function parseOptionalNumber(raw: FormDataEntryValue | null): number | null {
@@ -74,13 +77,13 @@ function parseFiniteNumberParam(raw: string | null): number | undefined {
 }
 
 export async function GET(request: Request) {
-  const auth = await requireApiUser(request);
-  if ("errorResponse" in auth) return auth.errorResponse;
+  const user = (await getApiUserOptional(request)) ?? PUBLIC_READER_ACTOR;
 
   const { searchParams } = new URL(request.url);
   const formatParam = searchParams.get("format");
   const readStatusParam = searchParams.get("readStatus");
   const visibilityParam = searchParams.get("visibility");
+  const publishRequestStatusParam = searchParams.get("publishRequestStatus");
   const sortParam = searchParams.get("sort");
   const minRatingParam = searchParams.get("minRating");
   const categoryIdParam = searchParams.get("categoryId");
@@ -106,6 +109,13 @@ export async function GET(request: Request) {
       visibilityParam && BOOK_VISIBILITIES.includes(visibilityParam as BookVisibility)
         ? (visibilityParam as BookVisibility)
         : undefined,
+    publishRequestStatus:
+      publishRequestStatusParam &&
+      PUBLISH_REQUEST_STATUSES.includes(
+        publishRequestStatusParam as PublishRequestStatus
+      )
+        ? (publishRequestStatusParam as PublishRequestStatus)
+        : undefined,
     sort:
       sortParam && ["recent", "rating", "publishDate", "title", "seriesOrder"].includes(sortParam)
         ? (sortParam as BookListFilters["sort"])
@@ -114,7 +124,7 @@ export async function GET(request: Request) {
     pageSize: parsePositiveIntParam(pageSizeParam),
   };
 
-  const result = listBooksForUser(auth.user, filters, getDb());
+  const result = listBooksForUser(user, filters, getDb());
   return NextResponse.json(result);
 }
 
@@ -194,11 +204,22 @@ export async function POST(request: Request) {
   } = {};
 
   try {
-    const parsed = await parseEbookBuffer(inferredFormat, fileBuffer);
-    parsedMeta = parsed.metadata ?? {
-      title: parsed.title !== "未命名文档" && parsed.title !== "未命名 PDF" ? parsed.title : undefined,
-      author: parsed.author !== "未知作者" ? parsed.author : undefined,
-    };
+    if (inferredFormat === "TXT") {
+      const fallbackName = path.basename(
+        fileEntry.name,
+        path.extname(fileEntry.name)
+      );
+      parsedMeta = parseTxtMetadataOnly(fileBuffer, fallbackName);
+    } else {
+      const parsed = await parseEbookBuffer(inferredFormat, fileBuffer);
+      parsedMeta = parsed.metadata ?? {
+        title:
+          parsed.title !== "未命名文档" && parsed.title !== "未命名 PDF"
+            ? parsed.title
+            : undefined,
+        author: parsed.author !== "未知作者" ? parsed.author : undefined,
+      };
+    }
   } catch (err) {
     return NextResponse.json(
       {

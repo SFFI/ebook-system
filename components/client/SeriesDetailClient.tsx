@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -9,6 +9,7 @@ import {
   Check,
   Layers,
   Plus,
+  Search,
   Star,
 } from "lucide-react";
 import { CoverArt } from "@/components/CoverArt";
@@ -19,14 +20,19 @@ import type { BookItem, ShelfStatus } from "@/lib/types";
 interface SeriesDetailClientProps {
   series: SeriesSummary & { accessibleBookCount: number };
   initialVolumes: BookItem[];
+  initialQuery?: string;
+  isAuthenticated?: boolean;
 }
 
 export function SeriesDetailClient({
   series,
   initialVolumes,
+  initialQuery = "",
+  isAuthenticated = true,
 }: SeriesDetailClientProps) {
   const [volumes, setVolumes] = useState<BookItem[]>(initialVolumes);
   const [busyBookId, setBusyBookId] = useState<number | null>(null);
+  const [volumeQuery, setVolumeQuery] = useState(initialQuery);
 
   const totalVisible = volumes.length;
   const finishedCount = volumes.filter(
@@ -39,6 +45,32 @@ export function SeriesDetailClient({
             totalVisible
         )
       : 0;
+
+  const continueVolume = useMemo(() => {
+    const sorted = [...volumes].sort(
+      (a, b) => (a.seriesOrder ?? 9999) - (b.seriesOrder ?? 9999) || a.id - b.id
+    );
+    const inProgress = sorted.find(
+      (v) => (v.progressPercent ?? 0) > 0 && (v.progressPercent ?? 0) < 98
+    );
+    return inProgress ?? sorted[0] ?? null;
+  }, [volumes]);
+
+  const filteredVolumes = useMemo(() => {
+    const q = volumeQuery.trim().toLowerCase();
+    if (!q) return volumes;
+    const volDigits = q.replace(/^第/, "").replace(/卷$/, "").trim();
+    return volumes.filter((vol, idx) => {
+      const volNum = vol.seriesOrder ?? idx + 1;
+      return (
+        vol.title.toLowerCase().includes(q) ||
+        vol.author.toLowerCase().includes(q) ||
+        (vol.publisher ?? "").toLowerCase().includes(q) ||
+        String(volNum) === volDigits ||
+        `第${volNum}卷`.includes(q)
+      );
+    });
+  }, [volumes, volumeQuery]);
 
   async function handleAddShelf(bookId: number) {
     setBusyBookId(bookId);
@@ -69,13 +101,22 @@ export function SeriesDetailClient({
 
   return (
     <div className="space-y-6">
-      <Link
-        href="/series"
-        className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
-      >
-        <ArrowLeft className="h-4 w-4" />
-        <span>返回丛书专区</span>
-      </Link>
+      <div className="flex items-center gap-4">
+        <Link
+          href="/books"
+          className="inline-flex items-center gap-1.5 text-sm font-medium text-slate-600 hover:text-slate-900"
+        >
+          <ArrowLeft className="h-4 w-4" />
+          <span>返回书库</span>
+        </Link>
+        <span className="text-slate-300">|</span>
+        <Link
+          href="/series"
+          className="text-sm font-medium text-slate-500 hover:text-slate-800"
+        >
+          丛书专区
+        </Link>
+      </div>
 
       {/* Series Header */}
       <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm sm:p-8">
@@ -115,19 +156,37 @@ export function SeriesDetailClient({
               {series.description || "暂无丛书简介"}
             </p>
 
-            <div className="mt-5 max-w-md rounded-xl border border-slate-100 bg-slate-50 p-3.5">
-              <div className="mb-1.5 flex items-center justify-between text-xs">
-                <span className="font-medium text-slate-600">
-                  全套阅读进度（已读完 {finishedCount} / {totalVisible} 卷）
-                </span>
-                <span className="font-bold text-indigo-600">{avgProgress}%</span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
-                <div
-                  className="h-full rounded-full bg-indigo-600 transition-all"
-                  style={{ width: `${avgProgress}%` }}
-                />
-              </div>
+            <div className="mt-5 flex flex-wrap items-center gap-4">
+              {isAuthenticated && (
+                <div className="w-full max-w-md rounded-xl border border-slate-100 bg-slate-50 p-3.5">
+                  <div className="mb-1.5 flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-600">
+                      全套阅读进度（已读完 {finishedCount} / {totalVisible} 卷）
+                    </span>
+                    <span className="font-bold text-indigo-600">{avgProgress}%</span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+                    <div
+                      className="h-full rounded-full bg-indigo-600 transition-all"
+                      style={{ width: `${avgProgress}%` }}
+                    />
+                  </div>
+                </div>
+              )}
+
+              {continueVolume && (
+                <Link
+                  href={`/read/${continueVolume.publicId}`}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-indigo-700"
+                >
+                  <BookOpen className="h-3.5 w-3.5" />
+                  <span>
+                    {isAuthenticated && (continueVolume.progressPercent ?? 0) > 0
+                      ? `继续阅读 第${continueVolume.seriesOrder ?? 1}卷 (${Math.round(continueVolume.progressPercent ?? 0)}%)`
+                      : `从第${continueVolume.seriesOrder ?? 1}卷开始阅读`}
+                  </span>
+                </Link>
+              )}
             </div>
           </div>
         </div>
@@ -135,19 +194,38 @@ export function SeriesDetailClient({
 
       {/* Ordered Volume List */}
       <section className="rounded-2xl border border-slate-200/90 bg-white p-6 shadow-sm">
-        <div className="mb-4 flex items-center justify-between">
+        <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <h2 className="font-serif text-lg font-bold text-slate-900">
-            丛书卷册目录（共 {volumes.length} 卷）
+            丛书卷册目录（共 {volumes.length} 卷，点击任意卷册即可阅读）
           </h2>
+
+          {volumes.length > 3 && (
+            <div className="relative w-full sm:w-64">
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                value={volumeQuery}
+                onChange={(e) => setVolumeQuery(e.target.value)}
+                placeholder="筛选卷号、书名或作者..."
+                aria-label="搜索丛书卷册"
+                className="w-full rounded-lg border border-slate-200 bg-slate-50 py-1.5 pl-8 pr-3 text-xs text-slate-800 focus:border-indigo-500 focus:bg-white focus:outline-none"
+              />
+            </div>
+          )}
         </div>
 
         {volumes.length === 0 ? (
           <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-12 text-center text-sm text-slate-500">
             您当前账号暂无该丛书下可阅读的卷册，请联系管理员申请授权。
           </div>
+        ) : filteredVolumes.length === 0 ? (
+          <div className="rounded-xl border border-dashed border-slate-200 bg-slate-50/70 px-6 py-10 text-center text-sm text-slate-500">
+            没有匹配「{volumeQuery}」的卷册，请尝试更换关键词。
+          </div>
         ) : (
           <div className="divide-y divide-slate-100">
-            {volumes.map((vol, idx) => {
+            {filteredVolumes.map((vol) => {
+              const idx = volumes.indexOf(vol);
               const volNum = vol.seriesOrder ?? idx + 1;
               const prog = Math.round(vol.progressPercent ?? 0);
               const isBusy = busyBookId === vol.id;
@@ -159,7 +237,7 @@ export function SeriesDetailClient({
                 >
                   <div className="flex items-start gap-4">
                     <div className="w-16 shrink-0">
-                      <Link href={`/books/${vol.id}`}>
+                      <Link href={`/books/${vol.publicId}`}>
                         <CoverArt
                           title={vol.title}
                           author={vol.author}
@@ -187,7 +265,7 @@ export function SeriesDetailClient({
                       </div>
 
                       <Link
-                        href={`/books/${vol.id}`}
+                        href={`/books/${vol.publicId}`}
                         className="mt-1 block font-serif text-base font-bold text-slate-900 hover:text-indigo-700"
                       >
                         {vol.title}
@@ -207,7 +285,7 @@ export function SeriesDetailClient({
                         </p>
                       )}
 
-                      {prog > 0 && (
+                      {isAuthenticated && prog > 0 && (
                         <div className="mt-2 flex max-w-xs items-center gap-2">
                           <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-slate-100">
                             <div
@@ -225,32 +303,35 @@ export function SeriesDetailClient({
 
                   <div className="flex shrink-0 items-center gap-2 pl-20 sm:pl-0">
                     <Link
-                      href={`/read/${vol.id}`}
+                      href={`/read/${vol.publicId}`}
                       className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-indigo-700"
                     >
                       <BookOpen className="h-3.5 w-3.5" />
-                      <span>{prog > 0 ? "继续阅读" : "阅读"}</span>
+                      <span>
+                        {isAuthenticated && prog > 0 ? "继续阅读" : "阅读"}
+                      </span>
                     </Link>
 
-                    {vol.isOnShelf ? (
-                      <Link
-                        href="/shelf"
-                        className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-                      >
-                        <Check className="h-3.5 w-3.5" />
-                        <span>已在书架</span>
-                      </Link>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => handleAddShelf(vol.id)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-60"
-                      >
-                        <Plus className="h-3.5 w-3.5" />
-                        <span>{isBusy ? "加入中" : "加入书架"}</span>
-                      </button>
-                    )}
+                    {isAuthenticated &&
+                      (vol.isOnShelf ? (
+                        <Link
+                          href="/shelf"
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          <span>已在书架</span>
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          onClick={() => handleAddShelf(vol.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:bg-indigo-50 hover:text-indigo-700 disabled:opacity-60"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          <span>{isBusy ? "加入中" : "加入书架"}</span>
+                        </button>
+                      ))}
                   </div>
                 </div>
               );

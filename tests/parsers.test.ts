@@ -2,8 +2,11 @@ import { describe, it, expect } from "vitest";
 import JSZip from "jszip";
 import { PDFDict, PDFDocument, PDFName, PDFString } from "pdf-lib";
 import {
+  buildTxtBookIndex,
   parseEpubBuffer,
   parseTxtBuffer,
+  parseTxtMetadataOnly,
+  MAX_TXT_CHUNK_CHARS,
   parseMarkdownBuffer,
   parsePdfBuffer,
   parseMobiBuffer,
@@ -362,6 +365,29 @@ describe("Ebook format parsers", () => {
     expect(parsed.chapters).toHaveLength(1);
     expect(parsed.chapters[0].title).toBe("短文标题");
     expect(parsed.chapters[0].html).toContain("<p>单段短文内容。</p>");
+  });
+
+  it("indexes and chunks large TXT files without headings or with huge chapters into bounded chunks", () => {
+    // 1. Instant metadata helper
+    const meta = parseTxtMetadataOnly(Buffer.alloc(0), "超大TXT合集");
+    expect(meta.title).toBe("超大TXT合集");
+
+    // 2. Unchaptered large TXT (~200KB) auto-splits into bounded chunks
+    const bigParagraph = "这是一段用于测试大体积TXT分片加载性能的长文本，包含标点与普通字符。".repeat(15);
+    const lines: string[] = [];
+    for (let i = 1; i <= 260; i++) {
+      lines.push(`第${i}段：${bigParagraph}`);
+    }
+    const unchapteredBuf = Buffer.from(lines.join("\n"), "utf8");
+    const idx = buildTxtBookIndex(unchapteredBuf, "无目录超大TXT");
+    expect(idx.totalChapters).toBeGreaterThanOrEqual(8);
+    expect(idx.toc.length).toBe(idx.totalChapters);
+    expect(idx.toc[0].title).toContain("第 1 节");
+    for (let i = 0; i < idx.totalChapters; i++) {
+      const ch = idx.getChapter(i);
+      expect(ch.html.length).toBeGreaterThan(0);
+      expect(ch.html.length).toBeLessThan(MAX_TXT_CHUNK_CHARS * 4);
+    }
   });
 
   it("parses Markdown into clean HTML with H1/H2 TOC anchor IDs and ignores code fences", async () => {

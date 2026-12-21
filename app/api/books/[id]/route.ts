@@ -1,20 +1,21 @@
 import path from "node:path";
 import { NextResponse } from "next/server";
-import { requireApiAdmin, requireApiUser } from "@/lib/auth";
+import { getApiUserOptional, requireApiAdmin } from "@/lib/auth";
 import {
   clearBookContentCache,
   deleteBookRecord,
-  getBookDetailForUser,
+  getBookDetailForUserByPublicId,
   parseTagsInput,
   updateBookRecord,
   type UpdateBookInput,
 } from "@/lib/books";
 import { getDb } from "@/lib/db";
+import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 import {
   computeBufferFingerprint,
   computeBufferHash,
 } from "@/lib/import-scanner";
-import { parseEbookBuffer } from "@/lib/parsers";
+import { parseEbookBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
 import {
   deleteBookFile,
   deleteCoverFile,
@@ -42,23 +43,18 @@ function parseId(raw: string): number | null {
 }
 
 export async function GET(request: Request, context: RouteContext) {
-  const auth = await requireApiUser(request);
-  if ("errorResponse" in auth) return auth.errorResponse;
+  const user = await getApiUserOptional(request);
+  const actor = user ?? PUBLIC_READER_ACTOR;
 
   const { id: rawId } = await context.params;
-  const id = parseId(rawId);
-  if (id === null) {
-    return NextResponse.json({ error: "无效的书籍 ID" }, { status: 400 });
-  }
-
-  const result = getBookDetailForUser(auth.user, id, getDb());
+  const result = getBookDetailForUserByPublicId(actor, rawId, getDb());
   if (result.status === "not_found") {
     return NextResponse.json({ error: "书籍不存在" }, { status: 404 });
   }
   if (result.status === "forbidden") {
     return NextResponse.json(
-      { error: "您暂无权限查看此书" },
-      { status: 403 }
+      { error: user ? "您暂无权限查看此书" : "请先登录后访问此书" },
+      { status: user ? 403 : 401 }
     );
   }
 
@@ -169,7 +165,11 @@ export async function PATCH(request: Request, context: RouteContext) {
         }
         const buf = Buffer.from(await file.arrayBuffer());
         try {
-          await parseEbookBuffer(format, buf);
+          if (format === "TXT") {
+            parseTxtMetadataOnly(buf, file.name);
+          } else {
+            await parseEbookBuffer(format, buf);
+          }
         } catch (err) {
           if (createdCoverPath) deleteCoverFile(createdCoverPath);
           return NextResponse.json(
@@ -224,10 +224,11 @@ export async function PATCH(request: Request, context: RouteContext) {
       }
     }
 
-    const book = updateBookRecord(id, patch, getDb());
+    const db = getDb();
+    const book = updateBookRecord(id, patch, db);
     clearBookContentCache(id);
 
-    const detail = getBookDetailForUser(auth.user, id, getDb());
+    const detail = getBookDetailForUserByPublicId(auth.user, book.publicId, db);
     return NextResponse.json({
       book,
       allowedUserIds: detail.status === "ok" ? detail.allowedUserIds : [],

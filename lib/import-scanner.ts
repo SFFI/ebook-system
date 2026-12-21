@@ -8,7 +8,7 @@ import {
   parseTagsInput,
 } from "./books";
 import { getDb } from "./db";
-import { parseEbookBuffer } from "./parsers";
+import { parseEbookBuffer, parseTxtMetadataOnly } from "./parsers";
 import { parseEpubMetadataOnly } from "./parsers/epub";
 import { inspectMobiFileFast, parseMobiMetadataOnly } from "./parsers/mobi";
 import { inspectPdfBufferFast } from "./parsers/pdf";
@@ -91,6 +91,24 @@ const FINGERPRINT_SLICE_BYTES = 64 * 1024;
 
 export function computeBufferHash(buffer: Buffer): string {
   return crypto.createHash("sha256").update(buffer).digest("hex");
+}
+
+export function computeFileHash(filePath: string): string | null {
+  if (!fs.existsSync(filePath)) return null;
+  const stat = fs.statSync(filePath);
+  if (!stat.isFile()) return null;
+  const hash = crypto.createHash("sha256");
+  const fd = fs.openSync(filePath, "r");
+  const chunk = Buffer.allocUnsafe(64 * 1024);
+  try {
+    let bytesRead = 0;
+    while ((bytesRead = fs.readSync(fd, chunk, 0, chunk.length, null)) > 0) {
+      hash.update(chunk.subarray(0, bytesRead));
+    }
+  } finally {
+    fs.closeSync(fd);
+  }
+  return hash.digest("hex");
 }
 
 export function computeBufferFingerprint(buffer: Buffer): string {
@@ -583,13 +601,19 @@ export async function importScannedLocalBooks(
 
       const buffer = fs.readFileSync(resolvedFile);
       const parsed =
-        inferredFormat === "PDF"
-          ? await (await import("./parsers/pdf")).parsePdfBuffer(
-              buffer,
-              fallbackName,
-              { skipHeavyFallback: true }
-            )
-          : await parseEbookBuffer(inferredFormat, buffer, fallbackName);
+        inferredFormat === "TXT"
+          ? {
+              title: fallbackName,
+              author: "未知作者",
+              metadata: parseTxtMetadataOnly(buffer, fallbackName),
+            }
+          : inferredFormat === "PDF"
+            ? await (await import("./parsers/pdf")).parsePdfBuffer(
+                buffer,
+                fallbackName,
+                { skipHeavyFallback: true }
+              )
+            : await parseEbookBuffer(inferredFormat, buffer, fallbackName);
       const meta = parsed.metadata ?? {};
       const title =
         entry.title?.trim() || meta.title?.trim() || parsed.title || fallbackName;
@@ -832,7 +856,14 @@ export async function importUploadedBookBatch(
         }
       }
 
-      const parsed = await parseEbookBuffer(format, entry.buffer, fallbackName);
+      const parsed =
+        format === "TXT"
+          ? {
+              title: fallbackName,
+              author: "未知作者",
+              metadata: parseTxtMetadataOnly(entry.buffer, fallbackName),
+            }
+          : await parseEbookBuffer(format, entry.buffer, fallbackName);
       const meta = parsed.metadata ?? {};
       const title =
         entry.title?.trim() || meta.title?.trim() || parsed.title || fallbackName;

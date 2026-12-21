@@ -1,23 +1,21 @@
 import { NextResponse } from "next/server";
-import { requireApiUser } from "@/lib/auth";
-import { getBookReaderPayload } from "@/lib/books";
+import { getApiUserOptional } from "@/lib/auth";
+import { getBookReaderPayloadByPublicId } from "@/lib/books";
 import { getDb } from "@/lib/db";
+import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
 export async function GET(request: Request, context: RouteContext) {
-  const auth = await requireApiUser(request);
-  if ("errorResponse" in auth) return auth.errorResponse;
+  const user = await getApiUserOptional(request);
+  const actor = user ?? PUBLIC_READER_ACTOR;
 
   const { id: rawId } = await context.params;
-  if (!/^\d+$/.test(rawId)) {
-    return NextResponse.json({ error: "无效的书籍 ID" }, { status: 400 });
-  }
 
   try {
-    const payload = await getBookReaderPayload(
-      auth.user,
-      Number(rawId),
+    const payload = await getBookReaderPayloadByPublicId(
+      actor,
+      rawId,
       getDb()
     );
     if (payload.status === "not_found") {
@@ -25,8 +23,8 @@ export async function GET(request: Request, context: RouteContext) {
     }
     if (payload.status === "forbidden") {
       return NextResponse.json(
-        { error: "您暂无权限阅读此书" },
-        { status: 403 }
+        { error: user ? "您暂无权限阅读此书" : "请先登录后阅读此书" },
+        { status: user ? 403 : 401 }
       );
     }
 

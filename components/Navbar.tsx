@@ -9,23 +9,25 @@ import {
   Bookmark,
   FolderTree,
   Home,
+  LogIn,
   LogOut,
   Menu,
   Shield,
+  UserPlus,
   X,
 } from "lucide-react";
 import type { PublicUser } from "@/lib/types";
 
 interface NavbarProps {
-  user: PublicUser;
+  user: PublicUser | null;
 }
 
 const NAV_ITEMS = [
   { href: "/", label: "首页", icon: Home },
   { href: "/books", label: "书库", icon: BookOpen },
   { href: "/series", label: "丛书", icon: FolderTree },
-  { href: "/shelf", label: "我的书架", icon: Bookmark },
-  { href: "/notes", label: "我的笔记", icon: BookMarked },
+  { href: "/shelf", label: "我的书架", icon: Bookmark, authOnly: true },
+  { href: "/notes", label: "我的笔记", icon: BookMarked, authOnly: true },
 ];
 
 export function Navbar({ user }: NavbarProps) {
@@ -33,7 +35,11 @@ export function Navbar({ user }: NavbarProps) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
-  const isAdmin = user.role === "ADMIN";
+  const isAuthenticated = user !== null;
+  const isAdmin = user?.role === "ADMIN";
+  const visibleNavItems = NAV_ITEMS.filter(
+    (item) => !item.authOnly || isAuthenticated
+  );
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -71,7 +77,7 @@ export function Navbar({ user }: NavbarProps) {
           </Link>
 
           <nav className="hidden items-center gap-1 md:flex" aria-label="主导航">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const active = isActive(item.href);
               const Icon = item.icon;
               return (
@@ -106,31 +112,52 @@ export function Navbar({ user }: NavbarProps) {
           </nav>
         </div>
 
-        <div className="hidden items-center gap-3 md:flex">
-          <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5">
-            <span className="text-sm font-medium text-slate-800">
-              {user.displayName}
-            </span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                isAdmin
-                  ? "bg-indigo-100 text-indigo-700"
-                  : "bg-emerald-100 text-emerald-700"
-              }`}
-            >
-              {isAdmin ? "管理员" : "读者"}
-            </span>
-          </div>
+        <div className="hidden items-center gap-2.5 md:flex">
+          {isAuthenticated && user ? (
+            <>
+              <div className="flex items-center gap-2 rounded-full border border-slate-200 bg-slate-50 px-3 py-1.5">
+                <span className="text-sm font-medium text-slate-800">
+                  {user.displayName}
+                </span>
+                <span
+                  className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                    isAdmin
+                      ? "bg-indigo-100 text-indigo-700"
+                      : "bg-emerald-100 text-emerald-700"
+                  }`}
+                >
+                  {isAdmin ? "管理员" : "读者"}
+                </span>
+              </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            disabled={loggingOut}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60"
-          >
-            <LogOut className="h-4 w-4" />
-            <span>{loggingOut ? "退出中..." : "退出登录"}</span>
-          </button>
+              <button
+                type="button"
+                onClick={handleLogout}
+                disabled={loggingOut}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-600 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900 disabled:opacity-60"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>{loggingOut ? "退出中..." : "退出登录"}</span>
+              </button>
+            </>
+          ) : (
+            <>
+              <Link
+                href="/login"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-sm font-medium text-slate-700 transition-colors hover:border-slate-300 hover:bg-slate-50 hover:text-slate-900"
+              >
+                <LogIn className="h-4 w-4" />
+                <span>登录</span>
+              </Link>
+              <Link
+                href="/register"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-indigo-700"
+              >
+                <UserPlus className="h-4 w-4" />
+                <span>注册</span>
+              </Link>
+            </>
+          )}
         </div>
 
         <button
@@ -146,7 +173,7 @@ export function Navbar({ user }: NavbarProps) {
       {mobileOpen && (
         <div className="border-t border-slate-200 bg-white px-4 py-3 md:hidden">
           <div className="flex flex-col gap-1">
-            {NAV_ITEMS.map((item) => {
+            {visibleNavItems.map((item) => {
               const active = isActive(item.href);
               const Icon = item.icon;
               return (
@@ -178,29 +205,52 @@ export function Navbar({ user }: NavbarProps) {
           </div>
 
           <div className="mt-3 flex items-center justify-between border-t border-slate-100 pt-3">
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-slate-800">
-                {user.displayName}
-              </span>
-              <span
-                className={`rounded-full px-2 py-0.5 text-xs font-medium ${
-                  isAdmin
-                    ? "bg-indigo-100 text-indigo-700"
-                    : "bg-emerald-100 text-emerald-700"
-                }`}
-              >
-                {isAdmin ? "管理员" : "读者"}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              disabled={loggingOut}
-              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              <span>退出登录</span>
-            </button>
+            {isAuthenticated && user ? (
+              <>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-medium text-slate-800">
+                    {user.displayName}
+                  </span>
+                  <span
+                    className={`rounded-full px-2 py-0.5 text-xs font-medium ${
+                      isAdmin
+                        ? "bg-indigo-100 text-indigo-700"
+                        : "bg-emerald-100 text-emerald-700"
+                    }`}
+                  >
+                    {isAdmin ? "管理员" : "读者"}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  disabled={loggingOut}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-slate-700"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>退出登录</span>
+                </button>
+              </>
+            ) : (
+              <div className="flex w-full items-center gap-2">
+                <Link
+                  href="/login"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs font-medium text-slate-700"
+                >
+                  <LogIn className="h-3.5 w-3.5" />
+                  <span>登录</span>
+                </Link>
+                <Link
+                  href="/register"
+                  onClick={() => setMobileOpen(false)}
+                  className="flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white"
+                >
+                  <UserPlus className="h-3.5 w-3.5" />
+                  <span>注册</span>
+                </Link>
+              </div>
+            )}
           </div>
         </div>
       )}

@@ -26,6 +26,7 @@ import { NOTE_COLOR_STYLES, NOTE_TYPE_LABELS } from "@/lib/format";
 import { NOTE_COLORS, NOTE_TYPES } from "@/lib/types";
 import type {
   BookItem,
+  EbookChapter,
   NoteColor,
   NoteType,
   ParsedEbookContent,
@@ -46,6 +47,7 @@ interface EbookReaderClientProps {
   book: BookItem;
   content: ParsedEbookContent;
   fileUrl: string;
+  isAuthenticated?: boolean;
   initialProgress: {
     progressPercent: number;
     location: ReadingLocation;
@@ -58,6 +60,40 @@ const PREFS_STORAGE_KEY = "ebook_reader_prefs";
 const MIN_FONT_SIZE = 14;
 const MAX_FONT_SIZE = 26;
 const LINE_HEIGHT_CYCLE = [1.6, 1.85, 2.1];
+const MAX_CLIENT_CHAPTER_CACHE = 24;
+const LARGE_CHAPTER_HTML_THRESHOLD = 60_000;
+const INITIAL_PARAGRAPH_WINDOW = 120;
+const PARAGRAPH_LOAD_BATCH = 120;
+const MAX_SINGLE_PARAGRAPH_CHARS = 16_000;
+
+function splitChapterHtmlBlocks(html: string): string[] | null {
+  if (!html || html.length <= LARGE_CHAPTER_HTML_THRESHOLD) {
+    return null;
+  }
+
+  const blocks: string[] = [];
+  const rawParts = html.split("</p>");
+  for (let i = 0; i < rawParts.length; i++) {
+    const raw = rawParts[i];
+    if (!raw.trim()) continue;
+    const part = `${raw}</p>`;
+    if (part.length <= MAX_SINGLE_PARAGRAPH_CHARS) {
+      blocks.push(part);
+      continue;
+    }
+
+    // Pathological single huge paragraph without newlines: slice inner text into safe <p> blocks
+    const openTagEnd = part.indexOf(">");
+    const inner =
+      openTagEnd !== -1 && part.endsWith("</p>")
+        ? part.slice(openTagEnd + 1, -4)
+        : part;
+    for (let pos = 0; pos < inner.length; pos += MAX_SINGLE_PARAGRAPH_CHARS) {
+      blocks.push(`<p>${inner.slice(pos, pos + MAX_SINGLE_PARAGRAPH_CHARS)}</p>`);
+    }
+  }
+  return blocks.length > 0 ? blocks : null;
+}
 
 const THEME_STYLES: Record<
   ReaderTheme,
@@ -138,14 +174,36 @@ export function EbookReaderClient({
   book,
   content,
   fileUrl,
+  isAuthenticated = true,
   initialProgress,
   initialNotes,
 }: EbookReaderClientProps) {
+  const isLazyChapters = Boolean(content.lazyChapters);
   const chapters = content.chapters ?? [];
-  const totalChapters = Math.max(1, chapters.length);
+  const totalChapters = Math.max(
+    1,
+    isLazyChapters ? content.toc?.length || chapters.length : chapters.length
+  );
   const totalPdfPages = Math.max(
     1,
     content.totalPages ?? initialProgress.location.totalPages ?? 1
+  );
+
+  const getChapterMeta = useCallback(
+    (idx: number): { id?: string; title?: string; index: number } | undefined => {
+      if (idx < 0 || idx >= totalChapters) return undefined;
+      if (isLazyChapters) {
+        const entry = content.toc?.[idx];
+        return {
+          id: entry?.id ?? `txt-ch-${idx}`,
+          title: entry?.title ?? `第 ${idx + 1} 节`,
+          index: idx,
+        };
+      }
+      const ch = chapters[idx];
+      return ch ? { id: ch.id, title: ch.title, index: ch.index } : undefined;
+    },
+    [chapters, content.toc, isLazyChapters, totalChapters]
   );
 
   // Reader display preferences
@@ -155,12 +213,30 @@ export function EbookReaderClient({
 
   // Navigation state
   const [currentChapterIndex, setCurrentChapterIndex] = useState<number>(() => {
+    if (isLazyChapters && chapters.length > 0) {
+      return Math.min(totalChapters - 1, Math.max(0, chapters[0].index));
+    }
     const saved = initialProgress.location.chapterIndex;
     if (typeof saved === "number" && saved >= 0 && saved < totalChapters) {
       return saved;
     }
     return 0;
   });
+  const [loadedChapters, setLoadedChapters] = useState<
+    Record<number, EbookChapter>
+  >(() => {
+    const map: Record<number, EbookChapter> = {};
+    for (const ch of chapters) {
+      map[ch.index] = ch;
+    }
+    return map;
+  });
+  const [loadingChapter, setLoadingChapter] = useState<boolean>(false);
+  const [chapterLoadError, setChapterLoadError] = useState<string | null>(null);
+  const [visibleBlockCount, setVisibleBlockCount] = useState<number>(
+    INITIAL_PARAGRAPH_WINDOW
+  );
+  const [tocSearch, setTocSearch] = useState<string>("");
   const [currentPdfPage, setCurrentPdfPage] = useState<number>(() => {
     const saved = initialProgress.location.pageNumber;
     if (typeof saved === "number" && saved >= 1) {
@@ -206,6 +282,15 @@ export function EbookReaderClient({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const proseRef = useRef<HTMLDivElement | null>(null);
   const readyToSaveRef = useRef<boolean>(false);
+  const chapterCacheRef = useRef<Map<number, EbookChapter>>(new Map());
+  if (chapterCacheRef.current.size === 0) {
+    for (const ch of chapters) {
+      chapterCacheRef.current.set(ch.index, ch);
+    }
+  }
+  const chapterAbortRef = useRef<AbortController | null>(null);
+  const prefetchingRef = useRef<Set<number>>(new Set());
+  const scrollRafRef = useRef<number | null>(null);
   const currentChapterIndexRef = useRef<number>(currentChapterIndex);
   currentChapterIndexRef.current = currentChapterIndex;
   const currentPdfPageRef = useRef<number>(currentPdfPage);
@@ -218,6 +303,56 @@ export function EbookReaderClient({
   } | null>(null);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const putChapterInCache = useCallback((chapter: EbookChapter) => {
+    const cache = chapterCacheRef.current;
+    if (cache.has(chapter.index)) {
+      cache.delete(chapter.index);
+    }
+    cache.set(chapter.index, chapter);
+    while (cache.size > MAX_CLIENT_CHAPTER_CACHE) {
+      const oldestKey = cache.keys().next().value;
+      if (oldestKey === undefined || oldestKey === chapter.index) break;
+      cache.delete(oldestKey);
+    }
+    setLoadedChapters((prev) => ({
+      ...prev,
+      [chapter.index]: chapter,
+    }));
+  }, []);
+
+  const prefetchChapter = useCallback(
+    async (index: number) => {
+      if (
+        !isLazyChapters ||
+        index < 0 ||
+        index >= totalChapters ||
+        chapterCacheRef.current.has(index) ||
+        prefetchingRef.current.has(index)
+      ) {
+        return;
+      }
+      prefetchingRef.current.add(index);
+      try {
+        const res = await fetch(
+          `/api/books/${book.publicId}/chapter?index=${index}`,
+          {
+            credentials: "include",
+          }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { chapter?: EbookChapter };
+        if (data.chapter) {
+          putChapterInCache(data.chapter);
+        }
+      } catch {
+        // ignore background prefetch errors
+      } finally {
+        prefetchingRef.current.delete(index);
+      }
+    },
+    [book.id, isLazyChapters, putChapterInCache, totalChapters]
+  );
+
   const themeCfg = THEME_STYLES[theme];
 
   const showToast = useCallback((msg: string) => {
@@ -226,6 +361,7 @@ export function EbookReaderClient({
   }, []);
 
   const flushPendingSave = useCallback(() => {
+    if (!isAuthenticated) return;
     if (saveTimerRef.current) {
       clearTimeout(saveTimerRef.current);
       saveTimerRef.current = null;
@@ -250,7 +386,7 @@ export function EbookReaderClient({
         }
       })
       .catch(() => {});
-  }, [book.id]);
+  }, [book.id, isAuthenticated]);
 
   const scheduleProgressSave = useCallback(
     (
@@ -258,6 +394,7 @@ export function EbookReaderClient({
       location: ReadingLocation,
       delayMs = 500
     ) => {
+      if (!isAuthenticated) return;
       const clamped = Math.max(0, Math.min(100, Math.round(percent)));
       setProgressPercent(clamped);
       pendingSaveRef.current = {
@@ -273,7 +410,7 @@ export function EbookReaderClient({
         flushPendingSave();
       }, delayMs);
     },
-    [flushPendingSave]
+    [flushPendingSave, isAuthenticated]
   );
 
   // Persist and load reader preferences
@@ -360,13 +497,14 @@ export function EbookReaderClient({
         const clamped = Math.min(totalChapters - 1, Math.max(0, urlTarget.ch));
         setCurrentChapterIndex(clamped);
         if (clamped !== initialProgress.location.chapterIndex) {
+          const meta = getChapterMeta(clamped);
           scheduleProgressSave(
             Math.round(((clamped + 1) / totalChapters) * 100),
             {
               chapterIndex: clamped,
-              chapterId: chapters[clamped]?.id,
+              chapterId: meta?.id,
               scrollRatio: 0,
-              lastChapterTitle: chapters[clamped]?.title,
+              lastChapterTitle: meta?.title,
             },
             300
           );
@@ -408,7 +546,7 @@ export function EbookReaderClient({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Flush progress on page leave / tab switch
+  // Flush progress & abort pending requests on unmount
   useEffect(() => {
     function handleVisibility() {
       if (document.visibilityState === "hidden") {
@@ -420,9 +558,25 @@ export function EbookReaderClient({
     return () => {
       window.removeEventListener("beforeunload", flushPendingSave);
       document.removeEventListener("visibilitychange", handleVisibility);
+      if (scrollRafRef.current !== null) {
+        cancelAnimationFrame(scrollRafRef.current);
+      }
+      chapterAbortRef.current?.abort();
       flushPendingSave();
     };
   }, [flushPendingSave]);
+
+  // Background pre-fetch adjacent chapters for lazy TXT books
+  useEffect(() => {
+    if (!isLazyChapters || book.format !== "TXT") return;
+    const timer = setTimeout(() => {
+      void prefetchChapter(currentChapterIndex + 1);
+      if (currentChapterIndex > 0) {
+        void prefetchChapter(currentChapterIndex - 1);
+      }
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [book.format, book.publicId, currentChapterIndex, isLazyChapters, prefetchChapter]);
 
   const jumpToChapter = useCallback(
     (nextIndex: number, scrollRatio?: number) => {
@@ -435,24 +589,73 @@ export function EbookReaderClient({
         }
         return;
       }
-      setCurrentChapterIndex(clamped);
-      if (scrollContainerRef.current) {
-        scrollContainerRef.current.scrollTop = 0;
+
+      const commitChapter = () => {
+        setVisibleBlockCount(INITIAL_PARAGRAPH_WINDOW);
+        setCurrentChapterIndex(clamped);
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = 0;
+        }
+        const meta = getChapterMeta(clamped);
+        const pct = Math.round(((clamped + 1) / totalChapters) * 100);
+        scheduleProgressSave(
+          pct,
+          {
+            chapterIndex: clamped,
+            chapterId: meta?.id,
+            scrollRatio: typeof scrollRatio === "number" ? scrollRatio : 0,
+            lastChapterTitle: meta?.title,
+          },
+          300
+        );
+      };
+
+      if (!isLazyChapters || chapterCacheRef.current.has(clamped)) {
+        chapterAbortRef.current?.abort();
+        setLoadingChapter(false);
+        setChapterLoadError(null);
+        commitChapter();
+        return;
       }
-      const ch = chapters[clamped];
-      const pct = Math.round(((clamped + 1) / totalChapters) * 100);
-      scheduleProgressSave(
-        pct,
-        {
-          chapterIndex: clamped,
-          chapterId: ch?.id,
-          scrollRatio: typeof scrollRatio === "number" ? scrollRatio : 0,
-          lastChapterTitle: ch?.title,
-        },
-        300
-      );
+
+      chapterAbortRef.current?.abort();
+      const controller = new AbortController();
+      chapterAbortRef.current = controller;
+      setLoadingChapter(true);
+      setChapterLoadError(null);
+
+      fetch(`/api/books/${book.publicId}/chapter?index=${clamped}`, {
+        signal: controller.signal,
+        credentials: "include",
+      })
+        .then(async (res) => {
+          const data = (await res.json()) as {
+            chapter?: EbookChapter;
+            error?: string;
+          };
+          if (!res.ok || !data.chapter) {
+            throw new Error(data.error || "加载章节失败");
+          }
+          putChapterInCache(data.chapter);
+          setLoadingChapter(false);
+          commitChapter();
+        })
+        .catch((err) => {
+          if (controller.signal.aborted) return;
+          setLoadingChapter(false);
+          setChapterLoadError(
+            err instanceof Error ? err.message : "加载章节失败，请重试"
+          );
+        });
     },
-    [chapters, totalChapters, scheduleProgressSave]
+    [
+      book.publicId,
+      getChapterMeta,
+      isLazyChapters,
+      putChapterInCache,
+      totalChapters,
+      scheduleProgressSave,
+    ]
   );
 
   const jumpToMdHeading = useCallback(
@@ -513,41 +716,101 @@ export function EbookReaderClient({
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [book.format, jumpToChapter]);
 
+  const activeChapter =
+    loadedChapters[currentChapterIndex] ?? chapters[0] ?? null;
+
+  const chapterBlocks = useMemo(
+    () =>
+      book.format !== "PDF"
+        ? splitChapterHtmlBlocks(activeChapter?.html ?? "")
+        : null,
+    [activeChapter?.html, book.format]
+  );
+
+  const displayedHtml = useMemo(() => {
+    if (book.format === "PDF") return "";
+    const fullHtml = activeChapter?.html ?? "";
+    if (!chapterBlocks) return fullHtml;
+    return chapterBlocks.slice(0, visibleBlockCount).join("\n");
+  }, [activeChapter?.html, book.format, chapterBlocks, visibleBlockCount]);
+
+  const chapterHasHeading = useMemo(
+    () => /<h[12]\b/i.test(displayedHtml),
+    [displayedHtml]
+  );
+
+  const hasMoreBlocks = Boolean(
+    chapterBlocks && visibleBlockCount < chapterBlocks.length
+  );
+
+  const loadMoreBlocks = useCallback(() => {
+    if (!chapterBlocks || visibleBlockCount >= chapterBlocks.length) return;
+    setVisibleBlockCount((prev) =>
+      Math.min(chapterBlocks.length, prev + PARAGRAPH_LOAD_BATCH)
+    );
+  }, [chapterBlocks, visibleBlockCount]);
+
   const handleContentScroll = useCallback(() => {
     if (!readyToSaveRef.current) return;
-    const el = scrollContainerRef.current;
-    if (!el) return;
-    const maxScroll = el.scrollHeight - el.clientHeight;
-    if (maxScroll <= 0) return;
+    if (scrollRafRef.current !== null) return;
 
-    const ratio = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
+    scrollRafRef.current = window.requestAnimationFrame(() => {
+      scrollRafRef.current = null;
+      if (!readyToSaveRef.current) return;
+      const el = scrollContainerRef.current;
+      if (!el) return;
 
-    if (book.format === "MD") {
+      const remaining = el.scrollHeight - el.scrollTop - el.clientHeight;
+      if (
+        chapterBlocks &&
+        visibleBlockCount < chapterBlocks.length &&
+        remaining < el.clientHeight * 1.5
+      ) {
+        setVisibleBlockCount((prev) =>
+          Math.min(chapterBlocks.length, prev + PARAGRAPH_LOAD_BATCH)
+        );
+      }
+
+      const maxScroll = el.scrollHeight - el.clientHeight;
+      if (maxScroll <= 0) return;
+
+      const ratio = Math.max(0, Math.min(1, el.scrollTop / maxScroll));
+
+      if (book.format === "MD") {
+        scheduleProgressSave(
+          Math.round(ratio * 100),
+          {
+            scrollRatio: Number(ratio.toFixed(4)),
+            lastChapterTitle: book.title,
+          },
+          650
+        );
+        return;
+      }
+
+      const idx = currentChapterIndexRef.current;
+      const meta = getChapterMeta(idx);
+      const pct = Math.round(((idx + ratio) / totalChapters) * 100);
       scheduleProgressSave(
-        Math.round(ratio * 100),
+        pct,
         {
+          chapterIndex: idx,
+          chapterId: meta?.id,
           scrollRatio: Number(ratio.toFixed(4)),
-          lastChapterTitle: book.title,
+          lastChapterTitle: meta?.title,
         },
         650
       );
-      return;
-    }
-
-    const idx = currentChapterIndexRef.current;
-    const ch = chapters[idx];
-    const pct = Math.round(((idx + ratio) / totalChapters) * 100);
-    scheduleProgressSave(
-      pct,
-      {
-        chapterIndex: idx,
-        chapterId: ch?.id,
-        scrollRatio: Number(ratio.toFixed(4)),
-        lastChapterTitle: ch?.title,
-      },
-      650
-    );
-  }, [book.format, book.title, chapters, totalChapters, scheduleProgressSave]);
+    });
+  }, [
+    book.format,
+    book.title,
+    chapterBlocks,
+    getChapterMeta,
+    totalChapters,
+    scheduleProgressSave,
+    visibleBlockCount,
+  ]);
 
   const handlePdfPageChange = useCallback(
     (pageNumber: number, numPages: number) => {
@@ -590,23 +853,23 @@ export function EbookReaderClient({
         lastChapterTitle: heading?.title ?? book.title,
       };
     }
-    const ch = chapters[currentChapterIndex];
+    const meta = getChapterMeta(currentChapterIndex);
     const el = scrollContainerRef.current;
     const maxScroll = el ? el.scrollHeight - el.clientHeight : 0;
     const ratio = maxScroll > 0 && el ? el.scrollTop / maxScroll : 0;
     return {
       chapterIndex: currentChapterIndex,
-      chapterId: ch?.id,
+      chapterId: meta?.id,
       scrollRatio: Number(ratio.toFixed(4)),
-      lastChapterTitle: ch?.title,
+      lastChapterTitle: meta?.title,
     };
   }, [
     book.format,
     book.title,
-    chapters,
     content.toc,
     currentChapterIndex,
     currentPdfPage,
+    getChapterMeta,
     totalPdfPages,
     activeMdHeadingId,
   ]);
@@ -770,7 +1033,18 @@ export function EbookReaderClient({
     }
   }
 
-  const currentChapter = chapters[currentChapterIndex] ?? chapters[0] ?? null;
+  const currentChapterMeta = getChapterMeta(currentChapterIndex);
+
+  const filteredToc = useMemo(() => {
+    const list = content.toc ?? [];
+    const q = tocSearch.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.title.toLowerCase().includes(q) ||
+        String(item.index + 1).includes(q)
+    );
+  }, [content.toc, tocSearch]);
 
   function renderChapterNavBar(position: "top" | "bottom") {
     return (
@@ -791,7 +1065,7 @@ export function EbookReaderClient({
 
         <span className={`text-xs font-medium ${themeCfg.muted}`}>
           第 {currentChapterIndex + 1} / {totalChapters} 章
-          {currentChapter ? ` · ${currentChapter.title}` : ""}
+          {currentChapterMeta?.title ? ` · ${currentChapterMeta.title}` : ""}
         </span>
 
         <button
@@ -815,7 +1089,7 @@ export function EbookReaderClient({
       >
         <div className="flex min-w-0 items-center gap-2">
           <Link
-            href={`/books/${book.id}`}
+            href={`/books/${book.publicId}`}
             className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
@@ -899,58 +1173,62 @@ export function EbookReaderClient({
             ))}
           </div>
 
-          {/* Quick Bookmark / Note / Drawer */}
-          <button
-            type="button"
-            disabled={busyNote}
-            onClick={handleQuickAddBookmark}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
-          >
-            <Bookmark className="h-3.5 w-3.5" />
-            <span>添加书签</span>
-          </button>
+          {/* Quick Bookmark / Note / Drawer (Authenticated Users Only) */}
+          {isAuthenticated && (
+            <>
+              <button
+                type="button"
+                disabled={busyNote}
+                onClick={handleQuickAddBookmark}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
+              >
+                <Bookmark className="h-3.5 w-3.5" />
+                <span>添加书签</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={openNewNoteComposer}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>新增笔记</span>
-          </button>
+              <button
+                type="button"
+                onClick={openNewNoteComposer}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>新增笔记</span>
+              </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              setNotesOpen((v) => !v);
-              setTocOpen(false);
-            }}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-              notesOpen ? themeCfg.activeBtn : themeCfg.idleBtn
-            }`}
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>书签与笔记 ({notes.length})</span>
-          </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNotesOpen((v) => !v);
+                  setTocOpen(false);
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+                  notesOpen ? themeCfg.activeBtn : themeCfg.idleBtn
+                }`}
+              >
+                <FileText className="h-3.5 w-3.5" />
+                <span>书签与笔记 ({notes.length})</span>
+              </button>
 
-          {/* Live Progress & Auto-Save Status */}
-          <div className={`ml-1 flex items-center gap-2 pl-2 text-xs ${themeCfg.muted}`}>
-            <span className="font-semibold">已读 {progressPercent}%</span>
-            <span className="hidden items-center gap-1 sm:inline-flex">
-              {saveStatus === "saving" ? (
-                <span>保存中...</span>
-              ) : saveStatus === "error" ? (
-                <span className="text-rose-500">保存失败</span>
-              ) : saveStatus === "saved" ? (
-                <>
-                  <Check className="h-3 w-3 text-emerald-500" />
-                  <span>已自动保存</span>
-                </>
-              ) : (
-                <span>进度已同步</span>
-              )}
-            </span>
-          </div>
+              {/* Live Progress & Auto-Save Status */}
+              <div className={`ml-1 flex items-center gap-2 pl-2 text-xs ${themeCfg.muted}`}>
+                <span className="font-semibold">已读 {progressPercent}%</span>
+                <span className="hidden items-center gap-1 sm:inline-flex">
+                  {saveStatus === "saving" ? (
+                    <span>保存中...</span>
+                  ) : saveStatus === "error" ? (
+                    <span className="text-rose-500">保存失败</span>
+                  ) : saveStatus === "saved" ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-500" />
+                      <span>已自动保存</span>
+                    </>
+                  ) : (
+                    <span>进度已同步</span>
+                  )}
+                </span>
+              </div>
+            </>
+          )}
         </div>
       </header>
 
@@ -991,6 +1269,19 @@ export function EbookReaderClient({
                 </button>
               </div>
 
+              {book.format !== "PDF" && content.toc.length > 40 && (
+                <div className={`border-b px-3 py-2 ${themeCfg.border}`}>
+                  <input
+                    type="text"
+                    value={tocSearch}
+                    onChange={(e) => setTocSearch(e.target.value)}
+                    placeholder="搜索章节名或序号..."
+                    aria-label="搜索目录章节"
+                    className={`w-full rounded-lg border px-2.5 py-1.5 text-xs focus:border-indigo-500 focus:outline-none ${themeCfg.border} ${themeCfg.pageBg}`}
+                  />
+                </div>
+              )}
+
               <div className="flex-1 space-y-1 overflow-y-auto p-3">
                 {book.format === "PDF" ? (
                   <div className="grid grid-cols-4 gap-1.5">
@@ -1017,8 +1308,12 @@ export function EbookReaderClient({
                   </div>
                 ) : content.toc.length === 0 ? (
                   <p className={`p-3 text-xs ${themeCfg.muted}`}>暂无目录项</p>
+                ) : filteredToc.length === 0 ? (
+                  <p className={`p-3 text-xs ${themeCfg.muted}`}>
+                    没有匹配的章节
+                  </p>
                 ) : (
-                  content.toc.map((item) => {
+                  filteredToc.map((item) => {
                     const isMd = book.format === "MD";
                     const active = isMd
                       ? activeMdHeadingId === item.id
@@ -1083,28 +1378,62 @@ export function EbookReaderClient({
                     style={{ fontSize: `${fontSize}px`, lineHeight }}
                     dangerouslySetInnerHTML={{
                       __html:
-                        chapters[0]?.html ||
+                        displayedHtml ||
                         "<p>此 Markdown 文档暂无正文内容。</p>",
                     }}
                   />
                 ) : (
                   <>
                     {renderChapterNavBar("top")}
-                    {currentChapter && (
+                    {loadingChapter ? (
+                      <div
+                        role="status"
+                        className={`flex items-center justify-center py-20 text-sm ${themeCfg.muted}`}
+                      >
+                        正在加载第 {currentChapterIndex + 1} 节内容...
+                      </div>
+                    ) : chapterLoadError ? (
+                      <div className="space-y-3 py-16 text-center">
+                        <p className="text-sm text-rose-600">{chapterLoadError}</p>
+                        <button
+                          type="button"
+                          onClick={() => jumpToChapter(currentChapterIndex)}
+                          className={`rounded-lg px-4 py-2 text-xs font-medium ${themeCfg.activeBtn}`}
+                        >
+                          重试加载
+                        </button>
+                      </div>
+                    ) : activeChapter ? (
                       <>
-                        {!/<h[12]\b/i.test(currentChapter.html) && (
+                        {!chapterHasHeading && (
                           <h2 className="mb-6 text-center font-serif text-2xl font-bold">
-                            {currentChapter.title}
+                            {activeChapter.title}
                           </h2>
                         )}
                         <div
                           className="ebook-prose font-serif"
                           style={{ fontSize: `${fontSize}px`, lineHeight }}
                           dangerouslySetInnerHTML={{
-                            __html: currentChapter.html,
+                            __html: displayedHtml,
                           }}
                         />
+                        {hasMoreBlocks && chapterBlocks && (
+                          <div className="mt-8 flex flex-col items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={loadMoreBlocks}
+                              className={`rounded-lg px-4 py-2 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
+                            >
+                              展开后续段落（已显示 {visibleBlockCount} /{" "}
+                              {chapterBlocks.length} 段）
+                            </button>
+                          </div>
+                        )}
                       </>
+                    ) : (
+                      <p className={`py-12 text-center text-sm ${themeCfg.muted}`}>
+                        暂无正文内容
+                      </p>
                     )}
                     {renderChapterNavBar("bottom")}
                   </>

@@ -2,6 +2,12 @@ import type { DatabaseSync } from "node:sqlite";
 import { getDb, nowIso, withTransaction } from "./db";
 import type { BookRecord, UserRecord } from "./types";
 
+export const PUBLIC_READER_ACTOR: Pick<UserRecord, "id" | "role" | "status"> = {
+  id: 0,
+  role: "USER",
+  status: "ACTIVE",
+};
+
 export function canUserAccessBook(
   user: Pick<UserRecord, "id" | "role" | "status">,
   book: Pick<BookRecord, "id" | "visibility">,
@@ -10,11 +16,14 @@ export function canUserAccessBook(
   if (user.status !== "ACTIVE") {
     return false;
   }
+  if (book.visibility === "PUBLIC") {
+    return true;
+  }
   if (user.role === "ADMIN") {
     return true;
   }
-  if (book.visibility === "PUBLIC") {
-    return true;
+  if (user.id <= 0) {
+    return false;
   }
   if (book.visibility === "PRIVATE") {
     return false;
@@ -63,6 +72,16 @@ export function getAccessibleBookIdsForUser(
     return null;
   }
   const conn = db ?? getDb();
+  if (user.id <= 0) {
+    const rows = conn
+      .prepare(
+        `SELECT id FROM books
+         WHERE visibility = 'PUBLIC'
+         ORDER BY id ASC`
+      )
+      .all() as { id: number }[];
+    return rows.map((r) => r.id);
+  }
   const rows = conn
     .prepare(
       `SELECT DISTINCT b.id

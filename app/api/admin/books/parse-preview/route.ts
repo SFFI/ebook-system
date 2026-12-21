@@ -3,7 +3,7 @@ import { NextResponse } from "next/server";
 import { requireApiAdmin } from "@/lib/auth";
 import { parseEpubMetadataOnly } from "@/lib/parsers/epub";
 import { parseMobiMetadataOnly } from "@/lib/parsers/mobi";
-import { parseEbookBuffer } from "@/lib/parsers";
+import { parseEbookBuffer, parseTxtMetadataOnly } from "@/lib/parsers";
 import {
   inferFormatFromFilename,
   inferFormatFromMime,
@@ -99,6 +99,22 @@ export async function POST(request: Request) {
         isbn: meta.isbn?.trim() || "",
         summary: meta.summary?.trim() || "",
         hasEmbeddedCover: preview.hasEmbeddedCover,
+        totalChapters: null,
+        totalPages: null,
+      });
+    }
+
+    if (inferredFormat === "TXT") {
+      const meta = parseTxtMetadataOnly(buffer, fallbackName);
+      return NextResponse.json({
+        format: inferredFormat,
+        title: meta.title?.trim() || fallbackName,
+        author: "",
+        publisher: "",
+        publishDate: "",
+        isbn: "",
+        summary: "",
+        hasEmbeddedCover: false,
         totalChapters: null,
         totalPages: null,
       });

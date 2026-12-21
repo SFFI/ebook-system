@@ -1,14 +1,14 @@
 import { NextResponse } from "next/server";
-import { requireApiAdmin, requireApiUser } from "@/lib/auth";
+import { getApiUserOptional, requireApiAdmin } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 import { createSeries, listSeriesForUser } from "@/lib/series";
 import { deleteCoverFile, saveCoverBuffer, validateRasterCoverFile } from "@/lib/storage";
 
 export async function GET(request: Request) {
-  const auth = await requireApiUser(request);
-  if ("errorResponse" in auth) return auth.errorResponse;
+  const user = (await getApiUserOptional(request)) ?? PUBLIC_READER_ACTOR;
 
-  const seriesList = listSeriesForUser(auth.user, getDb());
+  const seriesList = listSeriesForUser(user, getDb());
   return NextResponse.json({ series: seriesList });
 }
 
