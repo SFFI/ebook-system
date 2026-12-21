@@ -38,6 +38,10 @@ export function MetadataLookupPanel({
 
   async function handleSearch(e?: React.FormEvent) {
     e?.preventDefault();
+    // The panel's <form> is nested inside the edit/upload dialog's parent
+    // <form>; without stopping propagation the submit would bubble up and
+    // trigger the parent save/upload handler (closing the dialog).
+    e?.stopPropagation();
     const trimmed = query.trim();
     if (!trimmed) {
       setError("请输入书名、ISBN 或豆瓣书籍链接");

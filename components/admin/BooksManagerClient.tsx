@@ -830,8 +830,9 @@ export function BooksManagerClient({
     setFormError(null);
     setFormModalOpen(true);
 
-    // Sync latest allowedUserIds asynchronously
-    fetch(`/api/books/${book.id}`)
+    // Sync latest allowedUserIds asynchronously (GET /api/books/[id] resolves
+    // by UUID publicId only — numeric ids always return 404)
+    fetch(`/api/books/${book.publicId}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { allowedUserIds?: number[] } | null) => {
         if (data && Array.isArray(data.allowedUserIds)) {
@@ -1157,7 +1158,7 @@ export function BooksManagerClient({
     setAccessError(null);
     setAccessLoading(true);
 
-    fetch(`/api/books/${book.id}`)
+    fetch(`/api/books/${book.publicId}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { allowedUserIds?: number[] } | null) => {
         if (data && Array.isArray(data.allowedUserIds)) {
