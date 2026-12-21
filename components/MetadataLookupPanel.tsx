@@ -36,12 +36,7 @@ export function MetadataLookupPanel({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  async function handleSearch(e?: React.FormEvent) {
-    e?.preventDefault();
-    // The panel's <form> is nested inside the edit/upload dialog's parent
-    // <form>; without stopping propagation the submit would bubble up and
-    // trigger the parent save/upload handler (closing the dialog).
-    e?.stopPropagation();
+  async function handleSearch() {
     const trimmed = query.trim();
     if (!trimmed) {
       setError("请输入书名、ISBN 或豆瓣书籍链接");
@@ -128,7 +123,11 @@ export function MetadataLookupPanel({
 
       {open && (
         <div className="space-y-3 border-t border-indigo-100 bg-white p-3.5 rounded-b-xl">
-          <form onSubmit={handleSearch} className="space-y-2.5">
+          {/* Not a <form>: this panel sits inside the edit/upload dialog's
+              parent <form>, and nested forms break submit propagation in the
+              browser (the event never reaches React's onSubmit and the page
+              performs a native GET navigation, closing the dialog). */}
+          <div className="space-y-2.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="inline-flex rounded-lg bg-slate-100 p-0.5 text-[11px]">
                 {SOURCE_TABS.map((tab) => (
@@ -160,21 +159,29 @@ export function MetadataLookupPanel({
                   type="text"
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      // Prevent implicit submission of the outer dialog form
+                      e.preventDefault();
+                      void handleSearch();
+                    }
+                  }}
                   placeholder="输入书名、ISBN 或豆瓣链接，例如：三体"
                   aria-label="外部书源检索关键词"
                   className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-8 pr-3 text-xs text-slate-900 focus:border-indigo-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
                 />
               </div>
               <button
-                type="submit"
+                type="button"
                 disabled={loading}
+                onClick={() => void handleSearch()}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
               >
                 {loading && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 <span>{loading ? "检索中..." : "拉取信息"}</span>
               </button>
             </div>
-          </form>
+          </div>
 
           {error && (
             <div
