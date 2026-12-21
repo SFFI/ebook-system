@@ -77,7 +77,10 @@ export function BookCard({
   return (
     <article className="group flex h-full flex-col overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-300 hover:shadow-md">
       <div className="relative bg-slate-100/70 p-4 pb-3">
-        <Link href={`/books/${book.publicId}`} className="block overflow-hidden rounded-lg">
+        <Link
+          href={`/books/${book.publicId}`}
+          className="relative block overflow-hidden rounded-lg"
+        >
           <CoverArt
             title={book.title}
             author={book.author}
@@ -85,6 +88,11 @@ export function BookCard({
             seed={book.id}
             className="aspect-[3/4] w-full transition-transform duration-300 group-hover:scale-[1.02]"
           />
+          {book.visibility === "PRIVATE" && (
+            <span className="absolute bottom-2 right-2 rounded-md bg-rose-700/95 px-2 py-0.5 text-[11px] font-semibold tracking-wide text-white shadow-sm">
+              私有
+            </span>
+          )}
         </Link>
 
         <span
