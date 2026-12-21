@@ -1369,6 +1369,8 @@ export function BooksManagerClient({
         </div>
       )}
 
+      {/* Sticky controls: pin filter + batch bars below the fixed admin header */}
+      <div className="sticky top-16 z-30 space-y-5 bg-slate-50">
       {/* Filter Bar */}
       <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-2xs">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-6">
@@ -1549,11 +1551,12 @@ export function BooksManagerClient({
           </button>
         </div>
       )}
+      </div>
 
       {/* Books Table */}
       <div
         ref={tableRef}
-        className={`overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs transition-opacity ${
+        className={`scroll-mt-48 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs transition-opacity ${
           booksLoading ? "opacity-60" : "opacity-100"
         }`}
       >
@@ -1851,7 +1854,7 @@ export function BooksManagerClient({
       {total > ADMIN_BOOKS_PAGE_SIZE && (
         <nav
           aria-label="书籍管理分页"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs"
+          className="sticky bottom-0 z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs"
         >
           <span className="text-xs text-slate-500">
             第 <strong className="text-slate-700">{page}</strong> / {totalPages}{" "}
