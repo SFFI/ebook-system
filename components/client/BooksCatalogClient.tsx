@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
+  ChevronLeft,
   ChevronRight,
   Filter,
   FolderOpen,
@@ -14,6 +15,7 @@ import {
 } from "lucide-react";
 import { BookCard } from "@/components/BookCard";
 import { SeriesCatalogCard } from "@/components/SeriesCatalogCard";
+import { CATALOG_PAGE_SIZE } from "@/lib/pagination";
 import { BOOK_FORMATS } from "@/lib/types";
 import type { BookFormat, BookItem, CategoryTreeNode, ShelfStatus } from "@/lib/types";
 import type { SeriesSummary } from "@/lib/series";
@@ -31,6 +33,7 @@ interface InitialFilters {
 
 interface BooksCatalogClientProps {
   initialBooks: BookItem[];
+  initialTotal: number;
   initialAllTags: string[];
   categoryTree: CategoryTreeNode[];
   seriesList: SeriesSummary[];
@@ -57,6 +60,7 @@ function countSubtreeBooks(node: CategoryTreeNode): number {
 
 export function BooksCatalogClient({
   initialBooks,
+  initialTotal,
   initialAllTags,
   categoryTree,
   seriesList,
@@ -64,6 +68,8 @@ export function BooksCatalogClient({
   isAuthenticated = true,
 }: BooksCatalogClientProps) {
   const [books, setBooks] = useState<BookItem[]>(initialBooks);
+  const [total, setTotal] = useState<number>(initialTotal);
+  const [page, setPage] = useState<number>(1);
   const [allTags, setAllTags] = useState<string[]>(initialAllTags);
   const [q, setQ] = useState(initialFilters.q);
   const [categoryId, setCategoryId] = useState<number | null>(
@@ -79,6 +85,7 @@ export function BooksCatalogClient({
   const [loading, setLoading] = useState(false);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const isFirstRender = useRef(true);
+  const resultsRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     if (isFirstRender.current) {
@@ -98,6 +105,8 @@ export function BooksCatalogClient({
         if (minRating !== null) params.set("minRating", String(minRating));
         if (tag) params.set("tag", tag);
         params.set("sort", sort);
+        params.set("page", String(page));
+        params.set("pageSize", String(CATALOG_PAGE_SIZE));
 
         const res = await fetch(`/api/books?${params.toString()}`, {
           signal: controller.signal,
@@ -107,9 +116,14 @@ export function BooksCatalogClient({
             books: BookItem[];
             total: number;
             allTags: string[];
+            page?: number;
           };
           setBooks(data.books);
+          setTotal(data.total);
           if (data.allTags) setAllTags(data.allTags);
+          if (typeof data.page === "number" && data.page !== page) {
+            setPage(data.page);
+          }
         }
       } catch {
         // ignore abort errors
@@ -124,6 +138,11 @@ export function BooksCatalogClient({
       clearTimeout(timer);
       controller.abort();
     };
+  }, [q, categoryId, seriesId, format, minRating, tag, sort, page]);
+
+  // Any filter change restarts from the first page
+  useEffect(() => {
+    setPage(1);
   }, [q, categoryId, seriesId, format, minRating, tag, sort]);
 
   function handleReset() {
@@ -146,6 +165,15 @@ export function BooksCatalogClient({
         b.id === bookId ? { ...b, isOnShelf, shelfStatus: status } : b
       )
     );
+  }
+
+  const totalPages = Math.max(1, Math.ceil(total / CATALOG_PAGE_SIZE));
+
+  function goToPage(next: number) {
+    const clamped = Math.min(totalPages, Math.max(1, next));
+    if (clamped === page) return;
+    setPage(clamped);
+    resultsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
   const hasActiveFilters = Boolean(
@@ -531,7 +559,7 @@ export function BooksCatalogClient({
         </aside>
 
         {/* Results */}
-        <section>
+        <section ref={resultsRef}>
           {activeSeriesFilter && (
             <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-2.5 text-xs text-indigo-900">
               <span className="inline-flex items-center gap-1.5 font-medium">
@@ -550,11 +578,10 @@ export function BooksCatalogClient({
           <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 text-sm text-slate-600">
               <span>
-                共找到 <strong className="text-slate-900">{catalogEntries.length}</strong>{" "}
-                项
+                共找到 <strong className="text-slate-900">{total}</strong> 本
                 {seriesEntryCount > 0 && (
                   <span className="ml-1 text-xs text-slate-500">
-                    （含 {seriesEntryCount} 套丛书
+                    （本页 {catalogEntries.length} 项，含 {seriesEntryCount} 套丛书
                     {singleBookEntryCount > 0
                       ? `、${singleBookEntryCount} 本单书`
                       : ""}
@@ -630,6 +657,36 @@ export function BooksCatalogClient({
                 )
               )}
             </div>
+          )}
+
+          {totalPages > 1 && (
+            <nav
+              aria-label="书库分页"
+              className="mt-6 flex items-center justify-center gap-3"
+            >
+              <button
+                type="button"
+                onClick={() => goToPage(page - 1)}
+                disabled={page <= 1 || loading}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <ChevronLeft className="h-3.5 w-3.5" />
+                <span>上一页</span>
+              </button>
+              <span className="min-w-[150px] text-center text-xs text-slate-600">
+                第 <strong className="text-slate-900">{page}</strong> /{" "}
+                {totalPages} 页（共 {total} 本）
+              </span>
+              <button
+                type="button"
+                onClick={() => goToPage(page + 1)}
+                disabled={page >= totalPages || loading}
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+              >
+                <span>下一页</span>
+                <ChevronRight className="h-3.5 w-3.5" />
+              </button>
+            </nav>
           )}
         </section>
       </div>

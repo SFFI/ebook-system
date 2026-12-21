@@ -292,7 +292,14 @@ export function listBooksForUser(
   user: Pick<UserRecord, "id" | "role" | "status">,
   filters: BookListFilters = {},
   db?: DatabaseSync
-): { books: BookItem[]; total: number; allTags: string[] } {
+): {
+  books: BookItem[];
+  total: number;
+  allTags: string[];
+  page: number;
+  pageSize: number;
+  accessibleTotal: number;
+} {
   const conn = db ?? getDb();
   const rows = getAccessibleBooksQueryRows(user, conn);
 
@@ -407,22 +414,27 @@ export function listBooksForUser(
   });
 
   const total = filtered.length;
-  const page =
-    filters.page && filters.page > 0 ? Math.floor(filters.page) : 1;
+  const accessibleTotal = rows.length;
+  const paginated = filters.page !== undefined || filters.pageSize !== undefined;
   const pageSize =
     filters.pageSize && filters.pageSize > 0
       ? Math.min(200, Math.floor(filters.pageSize))
       : total || 1;
+  const requestedPage =
+    filters.page && filters.page > 0 ? Math.floor(filters.page) : 1;
+  // Clamp out-of-range pages so callers always get a usable page
+  const maxPage = Math.max(1, Math.ceil(total / pageSize));
+  const page = paginated ? Math.min(requestedPage, maxPage) : 1;
   const start = (page - 1) * pageSize;
-  const paged =
-    filters.page !== undefined || filters.pageSize !== undefined
-      ? filtered.slice(start, start + pageSize)
-      : filtered;
+  const paged = paginated ? filtered.slice(start, start + pageSize) : filtered;
 
   return {
     books: paged.map(mapBookRowToItem),
     total,
     allTags,
+    page,
+    pageSize,
+    accessibleTotal,
   };
 }
 

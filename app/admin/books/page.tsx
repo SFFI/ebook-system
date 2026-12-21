@@ -2,11 +2,20 @@ import React from "react";
 import { redirect } from "next/navigation";
 import { getCurrentUserFromRequest, toPublicUser } from "@/lib/auth";
 import { listBooksForUser } from "@/lib/books";
+import { ADMIN_BOOKS_PAGE_SIZE } from "@/lib/pagination";
 import { listCategoriesForUser } from "@/lib/categories";
 import { getDb } from "@/lib/db";
 import { getServerScanDirectory } from "@/lib/settings";
 import { listSeriesForUser } from "@/lib/series";
-import type { UserRecord } from "@/lib/types";
+import {
+  BOOK_FORMATS,
+  PUBLISH_REQUEST_STATUSES,
+  BOOK_VISIBILITIES,
+  type BookFormat,
+  type BookVisibility,
+  type PublishRequestStatus,
+  type UserRecord,
+} from "@/lib/types";
 import { BooksManagerClient } from "@/components/admin/BooksManagerClient";
 
 export const dynamic = "force-dynamic";
@@ -37,7 +46,44 @@ export default async function AdminBooksPage({
   const sp = await searchParams;
   const db = getDb();
 
-  const { books, allTags } = listBooksForUser(user, {}, db);
+  const initialCategoryId =
+    sp.categoryId && /^\d+$/.test(sp.categoryId)
+      ? Number(sp.categoryId)
+      : null;
+  const initialQ = sp.q?.trim() || undefined;
+  const initialFormat =
+    sp.format && BOOK_FORMATS.includes(sp.format as BookFormat)
+      ? (sp.format as BookFormat)
+      : undefined;
+  const initialVisibility =
+    sp.visibility && BOOK_VISIBILITIES.includes(sp.visibility as BookVisibility)
+      ? (sp.visibility as BookVisibility)
+      : undefined;
+  const initialReview =
+    sp.review &&
+    PUBLISH_REQUEST_STATUSES.includes(sp.review as PublishRequestStatus)
+      ? (sp.review as PublishRequestStatus)
+      : undefined;
+
+  const initialResult = listBooksForUser(
+    user,
+    {
+      q: initialQ,
+      format: initialFormat,
+      visibility: initialVisibility,
+      publishRequestStatus: initialReview,
+      categoryId: initialCategoryId ?? undefined,
+      sort: "recent",
+      page: 1,
+      pageSize: ADMIN_BOOKS_PAGE_SIZE,
+    },
+    db
+  );
+  const initialPendingCount = listBooksForUser(
+    user,
+    { publishRequestStatus: "PENDING", sort: "recent", pageSize: 1 },
+    db
+  ).total;
   const { tree: categoryTree } = listCategoriesForUser(user, db);
   const seriesList = listSeriesForUser(user, db);
 
@@ -60,15 +106,13 @@ export default async function AdminBooksPage({
     bookAccessMap[row.book_id].push(row.user_id);
   }
 
-  const initialCategoryId =
-    sp.categoryId && /^\d+$/.test(sp.categoryId)
-      ? Number(sp.categoryId)
-      : null;
-
   return (
     <BooksManagerClient
-      initialBooks={books}
-      initialAllTags={allTags}
+      initialBooks={initialResult.books}
+      initialTotal={initialResult.total}
+      initialAccessibleTotal={initialResult.accessibleTotal}
+      initialPendingCount={initialPendingCount}
+      initialAllTags={initialResult.allTags}
       categories={categoryTree}
       seriesList={seriesList}
       users={users}

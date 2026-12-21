@@ -3,6 +3,7 @@ import { Navbar } from "@/components/Navbar";
 import { BooksCatalogClient } from "@/components/client/BooksCatalogClient";
 import { toPublicUser } from "@/lib/auth";
 import { listBooksForUser } from "@/lib/books";
+import { CATALOG_PAGE_SIZE } from "@/lib/pagination";
 import { listCategoriesForUser } from "@/lib/categories";
 import { PUBLIC_READER_ACTOR } from "@/lib/permissions";
 import { listSeriesForUser } from "@/lib/series";
@@ -55,6 +56,8 @@ export default async function BooksPage({ searchParams }: BooksPageProps) {
     format: initialFormat ?? undefined,
     minRating: initialMinRating ?? undefined,
     sort: "recent",
+    page: 1,
+    pageSize: CATALOG_PAGE_SIZE,
   });
 
   const { tree: categoryTree } = listCategoriesForUser(actor);
@@ -66,6 +69,7 @@ export default async function BooksPage({ searchParams }: BooksPageProps) {
       <main className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8">
         <BooksCatalogClient
           initialBooks={initialResult.books}
+          initialTotal={initialResult.total}
           initialAllTags={initialResult.allTags}
           categoryTree={categoryTree}
           seriesList={seriesList}

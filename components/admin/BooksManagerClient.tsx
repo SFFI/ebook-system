@@ -5,6 +5,8 @@ import Link from "next/link";
 import {
   CheckCircle2,
   CheckSquare,
+  ChevronLeft,
+  ChevronRight,
   Clock,
   Copy,
   Edit3,
@@ -24,6 +26,7 @@ import { CoverArt } from "@/components/CoverArt";
 import { DirectoryImportPanel } from "@/components/admin/DirectoryImportPanel";
 import { MetadataLookupPanel } from "@/components/MetadataLookupPanel";
 import type { ExternalBookMetadata } from "@/lib/book-metadata";
+import { ADMIN_BOOKS_PAGE_SIZE } from "@/lib/pagination";
 import {
   FORMAT_LABELS,
   READ_STATUS_LABELS,
@@ -132,6 +135,9 @@ const EMPTY_BOOK_FORM: BookFormState = {
 
 interface BooksManagerClientProps {
   initialBooks: BookItem[];
+  initialTotal: number;
+  initialAccessibleTotal: number;
+  initialPendingCount: number;
   initialAllTags: string[];
   categories: CategoryTreeNode[];
   seriesList: SeriesSummary[];
@@ -158,6 +164,9 @@ const REVIEW_STATUS_LABELS: Record<PublishRequestStatus, string> = {
 
 export function BooksManagerClient({
   initialBooks,
+  initialTotal,
+  initialAccessibleTotal,
+  initialPendingCount,
   initialAllTags,
   categories,
   seriesList,
@@ -167,6 +176,15 @@ export function BooksManagerClient({
   initialFilters,
 }: BooksManagerClientProps) {
   const [books, setBooks] = useState<BookItem[]>(initialBooks);
+  const [total, setTotal] = useState<number>(initialTotal);
+  const [accessibleTotal, setAccessibleTotal] = useState<number>(
+    initialAccessibleTotal
+  );
+  const [page, setPage] = useState<number>(1);
+  const [booksLoading, setBooksLoading] = useState<boolean>(false);
+  const [pendingReviewCount, setPendingReviewCount] = useState<number>(
+    initialPendingCount
+  );
   const [allTags, setAllTags] = useState<string[]>(initialAllTags);
   const [bookAccessMap, setBookAccessMap] = useState<Record<number, number[]>>(
     initialBookAccessMap
@@ -303,24 +321,6 @@ export function BooksManagerClient({
     [categories]
   );
 
-  const categoryDescendantsMap = useMemo(() => {
-    const map = new Map<number, Set<number>>();
-    const walk = (node: CategoryTreeNode): Set<number> => {
-      const set = new Set<number>([node.id]);
-      for (const child of node.children) {
-        for (const id of walk(child)) {
-          set.add(id);
-        }
-      }
-      map.set(node.id, set);
-      return set;
-    };
-    for (const root of categories) {
-      walk(root);
-    }
-    return map;
-  }, [categories]);
-
   const nonAdminUsers = useMemo(
     () => users.filter((u) => u.role !== "ADMIN"),
     [users]
@@ -360,89 +360,99 @@ export function BooksManagerClient({
     };
   }, [coverPreviewUrl]);
 
-  const refreshBooks = async () => {
-    const res = await fetch("/api/books");
-    if (!res.ok) return;
-    const data = (await res.json()) as {
-      books: BookItem[];
-      allTags?: string[];
-    };
-    setBooks(data.books);
-    if (Array.isArray(data.allTags)) {
-      setAllTags(data.allTags);
+  const loadBooksPage = async (pageToLoad: number) => {
+    const params = new URLSearchParams();
+    const q = searchQuery.trim();
+    if (q) params.set("q", q);
+    if (categoryFilter) params.set("categoryId", categoryFilter);
+    if (seriesFilter) params.set("seriesId", seriesFilter);
+    if (formatFilter) params.set("format", formatFilter);
+    if (visibilityFilter) params.set("visibility", visibilityFilter);
+    if (readStatusFilter) params.set("readStatus", readStatusFilter);
+    if (reviewFilter) params.set("publishRequestStatus", reviewFilter);
+    params.set("sort", sortBy);
+    params.set("page", String(pageToLoad));
+    params.set("pageSize", String(ADMIN_BOOKS_PAGE_SIZE));
+    try {
+      setBooksLoading(true);
+      const res = await fetch(`/api/books?${params.toString()}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as {
+        books: BookItem[];
+        total: number;
+        accessibleTotal?: number;
+        page?: number;
+        allTags?: string[];
+      };
+      setBooks(data.books);
+      setTotal(data.total);
+      if (typeof data.accessibleTotal === "number") {
+        setAccessibleTotal(data.accessibleTotal);
+      }
+      if (Array.isArray(data.allTags)) {
+        setAllTags(data.allTags);
+      }
+      if (typeof data.page === "number" && data.page !== pageToLoad) {
+        setPage(data.page);
+      }
+    } finally {
+      setBooksLoading(false);
     }
   };
 
-  const filteredBooks = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    const catId = categoryFilter ? Number(categoryFilter) : null;
-    const catSet = catId ? categoryDescendantsMap.get(catId) ?? new Set([catId]) : null;
-    const serId = seriesFilter ? Number(seriesFilter) : null;
-
-    const list = books.filter((book) => {
-      if (catSet && (book.categoryId === null || !catSet.has(book.categoryId))) {
-        return false;
+  const loadPendingReviewCount = async () => {
+    try {
+      const res = await fetch(
+        "/api/books?publishRequestStatus=PENDING&pageSize=1&sort=recent"
+      );
+      if (!res.ok) return;
+      const data = (await res.json()) as { total?: number };
+      if (typeof data.total === "number") {
+        setPendingReviewCount(data.total);
       }
-      if (serId && book.seriesId !== serId) {
-        return false;
-      }
-      if (formatFilter && book.format !== formatFilter) {
-        return false;
-      }
-      if (visibilityFilter && book.visibility !== visibilityFilter) {
-        return false;
-      }
-      if (readStatusFilter && book.readStatus !== readStatusFilter) {
-        return false;
-      }
-      if (reviewFilter) {
-      const targetStatus = book.publishRequestStatus ?? "NONE";
-      if (targetStatus !== reviewFilter) {
-        return false;
-      }
+    } catch {
+      // keep previous count on network failure
     }
-    if (q) {
-        const haystack = [
-          book.title,
-          book.subtitle ?? "",
-          book.author,
-          book.publisher ?? "",
-          book.isbn ?? "",
-          book.categoryName ?? "",
-          book.seriesTitle ?? "",
-          book.tags.join(" "),
-        ]
-          .join(" ")
-          .toLowerCase();
-        if (!haystack.includes(q)) {
-          return false;
-        }
-      }
-      return true;
-    });
+  };
 
-    const sorted = [...list];
-    sorted.sort((a, b) => {
-      switch (sortBy) {
-        case "rating":
-          return (b.rating ?? -1) - (a.rating ?? -1) || b.id - a.id;
-        case "publishDate":
-          return (b.publishDate ?? "").localeCompare(a.publishDate ?? "") || b.id - a.id;
-        case "title":
-          return a.title.localeCompare(b.title, "zh-CN");
-        case "seriesOrder":
-          return (a.seriesOrder ?? 999999) - (b.seriesOrder ?? 999999) || b.id - a.id;
-        case "recent":
-        default:
-          return b.createdAt.localeCompare(a.createdAt) || b.id - a.id;
-      }
-    });
-    return sorted;
+  const refreshBooks = async () => {
+    await loadBooksPage(page);
+    await loadPendingReviewCount();
+  };
+
+  const isFirstBooksLoad = useRef(true);
+  const tableRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    if (isFirstBooksLoad.current) {
+      isFirstBooksLoad.current = false;
+      return;
+    }
+    const timer = setTimeout(() => {
+      void loadBooksPage(page);
+      // loadBooksPage closes over the current filter/page state, which is
+      // exactly what this effect's deps track.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, 180);
+    return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    books,
     searchQuery,
     categoryFilter,
-    categoryDescendantsMap,
+    seriesFilter,
+    formatFilter,
+    visibilityFilter,
+    reviewFilter,
+    readStatusFilter,
+    sortBy,
+    page,
+  ]);
+
+  // Any filter change restarts from the first page
+  useEffect(() => {
+    setPage(1);
+  }, [
+    searchQuery,
+    categoryFilter,
     seriesFilter,
     formatFilter,
     visibilityFilter,
@@ -451,10 +461,14 @@ export function BooksManagerClient({
     sortBy,
   ]);
 
-  const pendingReviewCount = useMemo(
-    () => books.filter((b) => b.publishRequestStatus === "PENDING").length,
-    [books]
-  );
+  const totalPages = Math.max(1, Math.ceil(total / ADMIN_BOOKS_PAGE_SIZE));
+
+  const goToPage = (next: number) => {
+    const clamped = Math.min(totalPages, Math.max(1, next));
+    if (clamped === page) return;
+    setPage(clamped);
+    tableRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const hasActiveFilters = Boolean(
     searchQuery ||
@@ -531,8 +545,7 @@ export function BooksManagerClient({
   );
 
   const allFilteredSelected =
-    filteredBooks.length > 0 &&
-    filteredBooks.every((b) => selectedBookIdSet.has(b.id));
+    books.length > 0 && books.every((b) => selectedBookIdSet.has(b.id));
 
   const toggleBookSelection = (bookId: number) => {
     setSelectedBookIds((prev) =>
@@ -544,13 +557,13 @@ export function BooksManagerClient({
 
   const toggleSelectAllFiltered = () => {
     if (allFilteredSelected) {
-      const filteredSet = new Set(filteredBooks.map((b) => b.id));
-      setSelectedBookIds((prev) => prev.filter((id) => !filteredSet.has(id)));
+      const pageSet = new Set(books.map((b) => b.id));
+      setSelectedBookIds((prev) => prev.filter((id) => !pageSet.has(id)));
     } else {
       setSelectedBookIds((prev) => {
         const seen = new Set(prev);
         const next = [...prev];
-        for (const b of filteredBooks) {
+        for (const b of books) {
           if (!seen.has(b.id)) {
             seen.add(b.id);
             next.push(b.id);
@@ -1231,7 +1244,7 @@ export function BooksManagerClient({
         showToast("error", data.error || "删除书籍失败");
         return;
       }
-      setBooks((prev) => prev.filter((b) => b.id !== deletingBook.id));
+      await refreshBooks();
       setDeletingBook(null);
       showToast("success", `已删除书籍《${deletingBook.title}》`);
     } catch {
@@ -1311,7 +1324,7 @@ export function BooksManagerClient({
             书籍管理
           </h2>
           <p className="mt-1 text-sm text-slate-500">
-            共 {books.length} 本电子书，当前筛选显示 {filteredBooks.length} 本
+            共 {accessibleTotal} 本电子书，当前筛选显示 {total} 本
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -1515,8 +1528,8 @@ export function BooksManagerClient({
               className="font-medium text-indigo-700 hover:text-indigo-900 hover:underline"
             >
               {allFilteredSelected
-                ? "取消全选当前筛选"
-                : `全选当前筛选 (${filteredBooks.length} 本)`}
+                ? "取消全选本页"
+                : `全选本页 (${books.length} 本)`}
             </button>
             <button
               type="button"
@@ -1538,14 +1551,19 @@ export function BooksManagerClient({
       )}
 
       {/* Books Table */}
-      <div className="overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs">
-        {filteredBooks.length === 0 ? (
+      <div
+        ref={tableRef}
+        className={`overflow-hidden rounded-xl border border-slate-200 bg-white shadow-2xs transition-opacity ${
+          booksLoading ? "opacity-60" : "opacity-100"
+        }`}
+      >
+        {total === 0 ? (
           <div className="px-6 py-16 text-center">
             <p className="text-sm font-medium text-slate-700">
-              {books.length === 0 ? "暂无书籍" : "没有符合筛选条件的书籍"}
+              {accessibleTotal === 0 ? "暂无书籍" : "没有符合筛选条件的书籍"}
             </p>
             <p className="mt-1 text-xs text-slate-500">
-              {books.length === 0
+              {accessibleTotal === 0
                 ? "点击「新建书籍」上传您的第一本电子书"
                 : "请尝试调整关键词或重置筛选条件"}
             </p>
@@ -1560,7 +1578,7 @@ export function BooksManagerClient({
                       type="checkbox"
                       checked={allFilteredSelected}
                       onChange={toggleSelectAllFiltered}
-                      aria-label="全选当前筛选书籍"
+                      aria-label="全选本页书籍"
                       className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
                     />
                   </th>
@@ -1572,7 +1590,7 @@ export function BooksManagerClient({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 bg-white">
-                {filteredBooks.map((book) => {
+                {books.map((book) => {
                   const allowedCount =
                     book.allowedUserCount ??
                     bookAccessMap[book.id]?.length ??
@@ -1829,6 +1847,38 @@ export function BooksManagerClient({
           </div>
         )}
       </div>
+
+      {total > ADMIN_BOOKS_PAGE_SIZE && (
+        <nav
+          aria-label="书籍管理分页"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-2xs"
+        >
+          <span className="text-xs text-slate-500">
+            第 <strong className="text-slate-700">{page}</strong> / {totalPages}{" "}
+            页 · 当前筛选共 {total} 本（每页 {ADMIN_BOOKS_PAGE_SIZE} 本）
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => goToPage(page - 1)}
+              disabled={page <= 1 || booksLoading}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <ChevronLeft className="h-3.5 w-3.5" />
+              <span>上一页</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => goToPage(page + 1)}
+              disabled={page >= totalPages || booksLoading}
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3.5 py-1.5 text-xs font-medium text-slate-700 hover:border-indigo-300 hover:text-indigo-700 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <span>下一页</span>
+              <ChevronRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </nav>
+      )}
 
       {/* Create / Edit Book Modal */}
       {formModalOpen && (
