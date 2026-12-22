@@ -61,11 +61,6 @@ export function inferFormatFromMime(mimeType: string): BookFormat | null {
   return null;
 }
 
-export function sanitizeExt(filename: string, fallback: string): string {
-  const raw = path.extname(filename).toLowerCase().replace(/[^a-z0-9]/g, "");
-  return raw || fallback;
-}
-
 export function saveBookBuffer(buffer: Buffer, ext: string): { relativePath: string; fileSize: number } {
   const dir = getBooksDir();
   fs.mkdirSync(dir, { recursive: true });

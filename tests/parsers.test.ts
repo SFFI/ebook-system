@@ -13,7 +13,6 @@ import {
   parseMobiMetadataOnly,
   parseEbookBuffer,
 } from "../lib/parsers";
-import { inspectMobiFileFast, parseEpubMetadataOnly } from "../lib/parsers";
 import { validateRasterCoverFile } from "../lib/storage";
 
 // Minimal valid 1x1 PNG for EPUB cover tests

@@ -21,7 +21,6 @@ import {
   FORMAT_LABELS,
   SHELF_STATUS_LABELS,
   SHELF_STATUS_STYLES,
-  VISIBILITY_LABELS,
   formatDate,
   formatFileSize,
 } from "@/lib/format";

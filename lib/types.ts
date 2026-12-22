@@ -158,15 +158,6 @@ export interface ShelfItemRecord {
   updated_at: string;
 }
 
-export interface ReadingProgressRecord {
-  id: number;
-  user_id: number;
-  book_id: number;
-  progress_percent: number;
-  location_json: string;
-  last_read_at: string;
-}
-
 export interface ReadingNoteRecord {
   id: number;
   user_id: number;

@@ -10,7 +10,7 @@ import {
 import { getDb } from "./db";
 import { parseEbookBuffer, parseTxtMetadataOnly } from "./parsers";
 import { parseEpubMetadataOnly } from "./parsers/epub";
-import { inspectMobiFileFast, parseMobiMetadataOnly } from "./parsers/mobi";
+import { inspectMobiFileFast } from "./parsers/mobi";
 import { inspectPdfBufferFast } from "./parsers/pdf";
 import {
   deleteBookFile,
@@ -179,17 +179,6 @@ export function findExistingBookByFingerprint(
       "SELECT id, title FROM books WHERE file_fingerprint = ? OR file_hash = ? LIMIT 1"
     )
     .get(fingerprint, fingerprint) as { id: number; title: string } | undefined;
-  return row ?? null;
-}
-
-export function findExistingBookByHash(
-  fileHash: string,
-  db?: DatabaseSync
-): { id: number; title: string } | null {
-  const conn = db ?? getDb();
-  const row = conn
-    .prepare("SELECT id, title FROM books WHERE file_hash = ? LIMIT 1")
-    .get(fileHash) as { id: number; title: string } | undefined;
   return row ?? null;
 }
 

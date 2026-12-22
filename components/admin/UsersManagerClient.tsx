@@ -15,11 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { CoverArt } from "@/components/CoverArt";
-import {
-  VISIBILITY_LABELS,
-  VISIBILITY_STYLES,
-  formatDate,
-} from "@/lib/format";
+import { formatDate } from "@/lib/format";
 import type { SeriesSummary } from "@/lib/series";
 import type {
   BookItem,

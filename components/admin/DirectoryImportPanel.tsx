@@ -4,7 +4,6 @@ import React, { useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
-  FileSearch,
   FolderOpen,
   FolderSearch,
   HardDrive,

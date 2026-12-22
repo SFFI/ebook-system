@@ -4,8 +4,6 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { SCHEMA_SQL } from "./schema";
 
-export type SqliteDatabase = DatabaseSync;
-
 interface GlobalDbCache {
   __ebookDbMap?: Map<string, DatabaseSync>;
 }

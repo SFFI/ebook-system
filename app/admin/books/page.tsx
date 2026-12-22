@@ -112,7 +112,6 @@ export default async function AdminBooksPage({
       initialTotal={initialResult.total}
       initialAccessibleTotal={initialResult.accessibleTotal}
       initialPendingCount={initialPendingCount}
-      initialAllTags={initialResult.allTags}
       categories={categoryTree}
       seriesList={seriesList}
       users={users}

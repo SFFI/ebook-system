@@ -138,7 +138,6 @@ interface BooksManagerClientProps {
   initialTotal: number;
   initialAccessibleTotal: number;
   initialPendingCount: number;
-  initialAllTags: string[];
   categories: CategoryTreeNode[];
   seriesList: SeriesSummary[];
   users: PublicUser[];
@@ -167,7 +166,6 @@ export function BooksManagerClient({
   initialTotal,
   initialAccessibleTotal,
   initialPendingCount,
-  initialAllTags,
   categories,
   seriesList,
   users,
@@ -185,7 +183,6 @@ export function BooksManagerClient({
   const [pendingReviewCount, setPendingReviewCount] = useState<number>(
     initialPendingCount
   );
-  const [allTags, setAllTags] = useState<string[]>(initialAllTags);
   const [bookAccessMap, setBookAccessMap] = useState<Record<number, number[]>>(
     initialBookAccessMap
   );
@@ -382,15 +379,11 @@ export function BooksManagerClient({
         total: number;
         accessibleTotal?: number;
         page?: number;
-        allTags?: string[];
       };
       setBooks(data.books);
       setTotal(data.total);
       if (typeof data.accessibleTotal === "number") {
         setAccessibleTotal(data.accessibleTotal);
-      }
-      if (Array.isArray(data.allTags)) {
-        setAllTags(data.allTags);
       }
       if (typeof data.page === "number" && data.page !== pageToLoad) {
         setPage(data.page);

@@ -23,7 +23,6 @@ import {
   getBookTxtChapter,
   listBooksForUser,
   setBookVisibilityAndAccess,
-  updateBookRecord,
   batchUpdateBooks,
 } from "../lib/books";
 import {
