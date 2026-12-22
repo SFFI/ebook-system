@@ -1244,15 +1244,17 @@ export function EbookReaderClient({
   function renderChapterNavBar(position: "top" | "bottom") {
     return (
       <div
-        className={`flex flex-wrap items-center justify-between gap-3 ${themeCfg.border} ${
-          position === "top" ? "border-b pb-4 mb-6" : "border-t pt-6 mt-10"
+        className={`flex flex-wrap items-center justify-between gap-2 sm:gap-3 ${themeCfg.border} ${
+          position === "top"
+            ? "border-b pb-3 mb-4 sm:pb-4 sm:mb-6"
+            : "border-t pt-4 mt-6 sm:pt-6 sm:mt-10"
         }`}
       >
         <button
           type="button"
           disabled={currentChapterIndex <= 0}
           onClick={() => jumpToChapter(currentChapterIndex - 1)}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3.5 sm:py-2 ${themeCfg.idleBtn}`}
         >
           <ChevronLeft className="h-4 w-4" />
           <span>上一章</span>
@@ -1267,7 +1269,7 @@ export function EbookReaderClient({
           type="button"
           disabled={currentChapterIndex >= totalChapters - 1}
           onClick={() => jumpToChapter(currentChapterIndex + 1)}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
+          className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 sm:px-3.5 sm:py-2 ${themeCfg.idleBtn}`}
         >
           <span>下一章</span>
           <ChevronRight className="h-4 w-4" />
@@ -1282,15 +1284,15 @@ export function EbookReaderClient({
     >
       {/* Top Reader Bar */}
       <header
-        className={`z-30 flex flex-wrap items-center justify-between gap-2 border-b px-3 py-2.5 sm:px-4 ${themeCfg.barBg} ${themeCfg.border}`}
+        className={`z-30 flex flex-wrap items-center justify-between gap-1.5 border-b px-2 py-1.5 sm:gap-2 sm:px-4 sm:py-2.5 ${themeCfg.barBg} ${themeCfg.border}`}
       >
         <div className="flex min-w-0 items-center gap-2">
           <Link
             href={`/books/${book.publicId}`}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors sm:px-2.5 ${themeCfg.idleBtn}`}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>返回详情</span>
+            <span className="sr-only sm:not-sr-only">返回详情</span>
           </Link>
 
           <span className="hidden rounded bg-indigo-600/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600 sm:inline dark:bg-indigo-400/20 dark:text-indigo-300">
@@ -1302,8 +1304,10 @@ export function EbookReaderClient({
           </h1>
         </div>
 
-        {/* Controls */}
-        <div className="flex flex-wrap items-center gap-1.5">
+        {/* Controls — single scrollable row on mobile, wrapped on sm+.
+            `relative` makes this box the containing block for sr-only
+            (absolute) labels so overflow-x actually clips them. */}
+        <div className="relative flex flex-nowrap items-center gap-1 overflow-x-auto [&>*]:shrink-0 sm:flex-wrap sm:gap-1.5 sm:overflow-x-visible">
           <button
             type="button"
             onClick={() => {
@@ -1409,7 +1413,7 @@ export function EbookReaderClient({
             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
           >
             <Share2 className="h-3.5 w-3.5" />
-            <span>分享</span>
+            <span className="sr-only sm:not-sr-only">分享</span>
           </button>
 
           {/* Quick Bookmark / Note / Drawer (Authenticated Users Only) */}
@@ -1422,7 +1426,7 @@ export function EbookReaderClient({
                 className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
               >
                 <Bookmark className="h-3.5 w-3.5" />
-                <span>添加书签</span>
+                <span className="sr-only sm:not-sr-only">添加书签</span>
               </button>
 
               <button
@@ -1431,7 +1435,7 @@ export function EbookReaderClient({
                 className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
               >
                 <Plus className="h-3.5 w-3.5" />
-                <span>新增笔记</span>
+                <span className="sr-only sm:not-sr-only">新增笔记</span>
               </button>
 
               <button
@@ -1445,7 +1449,9 @@ export function EbookReaderClient({
                 }`}
               >
                 <FileText className="h-3.5 w-3.5" />
-                <span>书签与笔记 ({notes.length})</span>
+                <span className="sr-only sm:not-sr-only">
+                  书签与笔记 ({notes.length})
+                </span>
               </button>
 
               {/* Live Progress & Auto-Save Status */}
@@ -1473,7 +1479,7 @@ export function EbookReaderClient({
 
       {/* Optional Toast */}
       {toast && (
-        <div className="pointer-events-none fixed right-5 top-16 z-50 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-medium text-white shadow-lg">
+        <div className="pointer-events-none fixed right-5 top-20 z-50 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-medium text-white shadow-lg sm:top-16">
           {toast}
         </div>
       )}
@@ -1602,10 +1608,10 @@ export function EbookReaderClient({
               onPageChange={handlePdfPageChange}
             />
           ) : readingMode === "page" ? (
-            <div className="flex min-h-0 flex-1 flex-col px-4 py-4 sm:px-8 sm:py-6">
+            <div className="flex min-h-0 flex-1 flex-col sm:px-8 sm:py-6">
               <article
                 data-testid="paginated-reader-article"
-                className={`mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col overflow-hidden rounded-2xl p-5 sm:p-10 ${themeCfg.proseSurface}`}
+                className={`mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col overflow-hidden p-3.5 sm:rounded-2xl sm:p-10 ${themeCfg.proseSurface}`}
               >
                 {/* Compact Page Header */}
                 <div
@@ -1701,7 +1707,7 @@ export function EbookReaderClient({
                     <span>上一页</span>
                   </button>
 
-                  <span className={`text-xs ${themeCfg.muted}`}>
+                  <span className={`hidden text-xs sm:inline ${themeCfg.muted}`}>
                     支持键盘 ← / → 或点击左右边缘翻页
                   </span>
 
@@ -1726,10 +1732,10 @@ export function EbookReaderClient({
             <div
               ref={scrollContainerRef}
               onScroll={handleContentScroll}
-              className="h-full min-h-0 overflow-y-auto px-4 py-5 sm:px-8 sm:py-6"
+              className="h-full min-h-0 overflow-y-auto overscroll-contain sm:px-8 sm:py-6"
             >
               <article
-                className={`mx-auto max-w-3xl rounded-2xl px-6 py-8 sm:px-12 sm:py-10 ${themeCfg.proseSurface}`}
+                className={`mx-auto max-w-3xl px-4 py-5 sm:rounded-2xl sm:px-12 sm:py-10 ${themeCfg.proseSurface}`}
               >
                 {book.format === "MD" ? (
                   <div

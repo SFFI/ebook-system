@@ -34,6 +34,10 @@ body:has(.ebook-reader-viewport) {
 }
 
 /* Reader EPUB & Markdown typography */
+.ebook-prose {
+  overflow-wrap: break-word;
+}
+
 .ebook-prose p {
   margin-bottom: 1.15em;
   line-height: inherit;
