@@ -298,6 +298,15 @@ export function EbookReaderClient({
   const [noteError, setNoteError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
+  // Mobile quick-nav popup (tap screen center): auto-hides after 4s
+  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
+  const mobileNavTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (mobileNavTimerRef.current) window.clearTimeout(mobileNavTimerRef.current);
+    };
+  }, []);
+
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const proseRef = useRef<HTMLDivElement | null>(null);
   const readyToSaveRef = useRef<boolean>(false);
@@ -1241,6 +1250,73 @@ export function EbookReaderClient({
     );
   }, [content.toc, tocSearch]);
 
+  const armMobileNavTimer = () => {
+    if (mobileNavTimerRef.current) window.clearTimeout(mobileNavTimerRef.current);
+    mobileNavTimerRef.current = window.setTimeout(
+      () => setMobileNavOpen(false),
+      4000
+    );
+  };
+  const hideMobileNav = () => {
+    if (mobileNavTimerRef.current) window.clearTimeout(mobileNavTimerRef.current);
+    setMobileNavOpen(false);
+  };
+  const showMobileNav = () => {
+    setMobileNavOpen(true);
+    armMobileNavTimer();
+  };
+  const toggleMobileNav = () => {
+    if (mobileNavOpen) hideMobileNav();
+    else showMobileNav();
+  };
+
+  // Shared disabled logic for page-turn buttons (footer + mobile popup)
+  const canPrevPage = !(
+    loadingChapter ||
+    (chapterPageIndex === 0 && (book.format === "MD" || currentChapterIndex <= 0))
+  );
+  const canNextPage = !(
+    loadingChapter ||
+    (chapterPageIndex >= pageMetrics.totalPages - 1 &&
+      (book.format === "MD" || currentChapterIndex >= totalChapters - 1))
+  );
+
+  // Mobile-only: tap the reading area to toggle the quick-nav popup.
+  // Page mode keeps edge zones for prev/next; center toggles the popup.
+  function handleWorkspaceTap(e: React.MouseEvent) {
+    if (tocOpen || notesOpen) return;
+    if (window.innerWidth >= 640) return;
+    const target = e.target as HTMLElement | null;
+    if (target && target.closest("a, button, input, textarea, select")) return;
+    const sel = window.getSelection()?.toString().trim() ?? "";
+    if (sel) return;
+
+    if (
+      readingMode === "page" &&
+      book.format !== "PDF" &&
+      paginatedViewportRef.current
+    ) {
+      const rect = paginatedViewportRef.current.getBoundingClientRect();
+      const inside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+      if (inside) {
+        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+        if (relX <= 0.28) {
+          goToPrevPage();
+          return;
+        }
+        if (relX >= 0.72) {
+          goToNextPage();
+          return;
+        }
+      }
+    }
+    toggleMobileNav();
+  }
+
   function renderChapterNavBar(position: "top" | "bottom") {
     return (
       <div
@@ -1289,7 +1365,7 @@ export function EbookReaderClient({
         <div className="flex min-w-0 items-center gap-2">
           <Link
             href={`/books/${book.publicId}`}
-            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors sm:px-2.5 ${themeCfg.idleBtn}`}
+            className={`hidden shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors sm:inline-flex sm:px-2.5 ${themeCfg.idleBtn}`}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             <span className="sr-only sm:not-sr-only">返回详情</span>
@@ -1314,7 +1390,7 @@ export function EbookReaderClient({
               setTocOpen((v) => !v);
               setNotesOpen(false);
             }}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
+            className={`hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors sm:inline-flex ${
               tocOpen ? themeCfg.activeBtn : themeCfg.idleBtn
             }`}
           >
@@ -1484,8 +1560,70 @@ export function EbookReaderClient({
         </div>
       )}
 
+      {/* Mobile quick-nav popup — tap reading area center to toggle, auto-hides */}
+      {mobileNavOpen && (
+        <div
+          className={`fixed bottom-5 left-1/2 z-10 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 shadow-xl backdrop-blur sm:hidden ${themeCfg.barBg} ${themeCfg.border}`}
+        >
+          <div className="flex items-center gap-1.5">
+            <Link
+              href={`/books/${book.publicId}`}
+              onClick={hideMobileNav}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-medium ${themeCfg.idleBtn}`}
+            >
+              <ArrowLeft className="h-3.5 w-3.5" />
+              <span>返回</span>
+            </Link>
+            <button
+              type="button"
+              onClick={() => {
+                setTocOpen(true);
+                setNotesOpen(false);
+                hideMobileNav();
+              }}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-medium ${themeCfg.idleBtn}`}
+            >
+              <List className="h-3.5 w-3.5" />
+              <span>目录</span>
+            </button>
+          </div>
+
+          {readingMode === "page" && book.format !== "PDF" && (
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={!canPrevPage}
+                onClick={() => {
+                  goToPrevPage();
+                  armMobileNavTimer();
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
+              >
+                <ChevronLeft className="h-4 w-4" />
+                <span>上一页</span>
+              </button>
+              <button
+                type="button"
+                disabled={!canNextPage}
+                onClick={() => {
+                  goToNextPage();
+                  armMobileNavTimer();
+                }}
+                className={`inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
+              >
+                <span>下一页</span>
+                <ChevronRight className="h-4 w-4" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* Main Reader Workspace */}
-      <div className="relative flex min-h-0 flex-1 overflow-hidden">
+      <div
+        className="relative flex min-h-0 flex-1 overflow-hidden"
+        onClick={handleWorkspaceTap}
+      >
         {/* TOC Drawer */}
         {tocOpen && (
           <>
@@ -1633,17 +1771,6 @@ export function EbookReaderClient({
                 {/* Fixed-height Multi-column Pagination Viewport */}
                 <div
                   ref={paginatedViewportRef}
-                  onClick={(e) => {
-                    const sel = window.getSelection()?.toString().trim() ?? "";
-                    if (sel) return;
-                    const rect = e.currentTarget.getBoundingClientRect();
-                    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-                    if (relX <= 0.28) {
-                      goToPrevPage();
-                    } else if (relX >= 0.72) {
-                      goToNextPage();
-                    }
-                  }}
                   className="relative min-h-0 flex-1 overflow-hidden select-text"
                 >
                   {loadingChapter ? (
@@ -1689,17 +1816,13 @@ export function EbookReaderClient({
                   )}
                 </div>
 
-                {/* Fixed Page-Turn Footer Bar */}
+                {/* Fixed Page-Turn Footer Bar (desktop/tablet only; mobile uses center-tap popup) */}
                 <div
-                  className={`mt-4 flex shrink-0 items-center justify-between gap-3 border-t pt-3 ${themeCfg.border}`}
+                  className={`mt-4 hidden shrink-0 items-center justify-between gap-3 border-t pt-3 sm:flex ${themeCfg.border}`}
                 >
                   <button
                     type="button"
-                    disabled={
-                      loadingChapter ||
-                      (chapterPageIndex === 0 &&
-                        (book.format === "MD" || currentChapterIndex <= 0))
-                    }
+                    disabled={!canPrevPage}
                     onClick={goToPrevPage}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
                   >
@@ -1713,12 +1836,7 @@ export function EbookReaderClient({
 
                   <button
                     type="button"
-                    disabled={
-                      loadingChapter ||
-                      (chapterPageIndex >= pageMetrics.totalPages - 1 &&
-                        (book.format === "MD" ||
-                          currentChapterIndex >= totalChapters - 1))
-                    }
+                    disabled={!canNextPage}
                     onClick={goToNextPage}
                     className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
                   >
