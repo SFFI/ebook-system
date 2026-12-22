@@ -376,7 +376,7 @@ export function BooksManagerClient({
     try {
       setBooksLoading(true);
       const res = await fetch(`/api/books?${params.toString()}`);
-      if (!res.ok) return;
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = (await res.json()) as {
         books: BookItem[];
         total: number;
@@ -395,6 +395,8 @@ export function BooksManagerClient({
       if (typeof data.page === "number" && data.page !== pageToLoad) {
         setPage(data.page);
       }
+    } catch {
+      showToast("error", "书籍列表加载失败，请重试");
     } finally {
       setBooksLoading(false);
     }

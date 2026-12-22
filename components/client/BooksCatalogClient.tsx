@@ -83,6 +83,7 @@ export function BooksCatalogClient({
   const [tag, setTag] = useState<string>(initialFilters.tag);
   const [sort, setSort] = useState<SortOption>("recent");
   const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
   const isFirstRender = useRef(true);
   const resultsRef = useRef<HTMLElement | null>(null);
@@ -120,13 +121,18 @@ export function BooksCatalogClient({
           };
           setBooks(data.books);
           setTotal(data.total);
+          setLoadError(null);
           if (data.allTags) setAllTags(data.allTags);
           if (typeof data.page === "number" && data.page !== page) {
             setPage(data.page);
           }
+        } else {
+          setLoadError("书籍列表加载失败，请重试");
         }
       } catch {
-        // ignore abort errors
+        if (!controller.signal.aborted) {
+          setLoadError("书籍列表加载失败，请重试");
+        }
       } finally {
         if (!controller.signal.aborted) {
           setLoading(false);
@@ -594,6 +600,9 @@ export function BooksCatalogClient({
                   <span className="h-3.5 w-3.5 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
                   检索中...
                 </span>
+              )}
+              {!loading && loadError && (
+                <span className="text-xs font-medium text-rose-600">{loadError}</span>
               )}
             </div>
 
