@@ -1,10 +1,21 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
 import type { PDFDocumentProxy, RenderTask } from "pdfjs-dist";
+
+/** Theme tokens shared with the text reader's paginated card. */
+interface PdfReaderTheme {
+  proseSurface: string;
+  border: string;
+  idleBtn: string;
+  muted: string;
+}
 
 interface PdfCanvasReaderProps {
   fileUrl: string;
+  title: string;
+  theme: PdfReaderTheme;
   initialPage?: number;
   fallbackTotalPages?: number;
   jumpTarget?: { page: number; nonce: number } | null;
@@ -18,6 +29,8 @@ const ZOOM_STEP = 0.25;
 
 export function PdfCanvasReader({
   fileUrl,
+  title,
+  theme,
   initialPage = 1,
   fallbackTotalPages = 1,
   jumpTarget = null,
@@ -204,78 +217,60 @@ export function PdfCanvasReader({
   }
 
   return (
-    <div className="flex h-full flex-col">
-      {/* PDF Control Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 bg-white/90 px-3 py-1.5 text-sm sm:px-4 sm:py-2.5">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={loadingDoc || pageNumber <= 1}
-            onClick={() => goToPage(pageNumber - 1)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            上一页
-          </button>
-
-          <span className="min-w-[92px] text-center text-xs font-semibold text-slate-700">
-            第 {pageNumber} / {totalPages} 页
-          </span>
-
-          <button
-            type="button"
-            disabled={loadingDoc || pageNumber >= totalPages}
-            onClick={() => goToPage(pageNumber + 1)}
-            className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-45"
-          >
-            下一页
-          </button>
-
-          <form onSubmit={handleJumpSubmit} className="ml-2 flex items-center gap-1">
-            <input
-              type="number"
-              min={1}
-              max={totalPages}
-              aria-label="跳转页码"
-              value={pageInput}
-              onChange={(e) => setPageInput(e.target.value)}
-              className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-center text-xs text-slate-800 focus:border-indigo-500 focus:outline-none"
-            />
-            <button
-              type="submit"
-              className="rounded-md bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-200"
-            >
-              跳转
-            </button>
-          </form>
+    <div className="flex h-full min-h-0 flex-col sm:px-8 sm:py-6">
+      <article
+        className={`mx-auto flex h-full min-h-0 w-full max-w-3xl flex-col overflow-hidden p-3.5 sm:rounded-2xl sm:p-10 ${theme.proseSurface}`}
+      >
+        {/* Compact Page Header — same style as the text paginated reader */}
+        <div
+          className={`mb-4 flex shrink-0 items-center justify-between gap-3 border-b pb-3 text-xs ${theme.border} ${theme.muted}`}
+        >
+          <span className="truncate font-medium">{title}</span>
+          <div className="flex shrink-0 items-center gap-2">
+            <span className="font-semibold">
+              第 {pageNumber} / {totalPages} 页
+            </span>
+            <div className="inline-flex items-center gap-0.5 rounded-lg border border-current/10 p-0.5">
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.max(MIN_ZOOM, +(z - ZOOM_STEP).toFixed(2)))}
+                disabled={zoom <= MIN_ZOOM}
+                aria-label="缩小 PDF"
+                className={`rounded-md px-2 py-1 text-xs font-semibold disabled:opacity-40 ${theme.idleBtn}`}
+              >
+                -
+              </button>
+              <span className={`px-1 text-[11px] ${theme.muted}`}>
+                {Math.round(zoom * 100)}%
+              </span>
+              <button
+                type="button"
+                onClick={() => setZoom((z) => Math.min(MAX_ZOOM, +(z + ZOOM_STEP).toFixed(2)))}
+                disabled={zoom >= MAX_ZOOM}
+                aria-label="放大 PDF"
+                className={`rounded-md px-2 py-1 text-xs font-semibold disabled:opacity-40 ${theme.idleBtn}`}
+              >
+                +
+              </button>
+            </div>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.max(MIN_ZOOM, +(z - ZOOM_STEP).toFixed(2)))}
-            disabled={zoom <= MIN_ZOOM}
-            aria-label="缩小 PDF"
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-          >
-            -
-          </button>
-          <span className="min-w-[48px] text-center text-xs font-medium text-slate-600">
-            {Math.round(zoom * 100)}%
-          </span>
-          <button
-            type="button"
-            onClick={() => setZoom((z) => Math.min(MAX_ZOOM, +(z + ZOOM_STEP).toFixed(2)))}
-            disabled={zoom >= MAX_ZOOM}
-            aria-label="放大 PDF"
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-40"
-          >
-            +
-          </button>
-        </div>
-      </div>
-
-      {/* Canvas Viewport */}
-      <div className="relative flex-1 overflow-auto bg-slate-200/80 p-2 sm:p-6">
+        {/* Canvas viewport — edge zones turn pages (same as text reader) */}
+        <div
+          onClick={(e) => {
+            const sel = window.getSelection()?.toString().trim() ?? "";
+            if (sel) return;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+            if (relX <= 0.28) {
+              if (!loadingDoc && pageNumber > 1) goToPage(pageNumber - 1);
+            } else if (relX >= 0.72) {
+              if (!loadingDoc && pageNumber < totalPages) goToPage(pageNumber + 1);
+            }
+          }}
+          className="relative min-h-0 flex-1 overflow-auto overscroll-contain select-text"
+        >
         {loadingDoc && (
           <div className="flex h-full items-center justify-center">
             <div className="flex items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm text-slate-700 shadow">
@@ -307,7 +302,49 @@ export function PdfCanvasReader({
             <canvas ref={canvasRef} className="block max-w-none" />
           </div>
         </div>
-      </div>
+        </div>
+
+        {/* Page-Turn Footer — same style as the text paginated reader */}
+        <div className={`mt-4 flex shrink-0 items-center justify-between gap-3 border-t pt-3 ${theme.border}`}>
+          <button
+            type="button"
+            disabled={loadingDoc || pageNumber <= 1}
+            onClick={() => goToPage(pageNumber - 1)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${theme.idleBtn}`}
+          >
+            <ChevronLeft className="h-4 w-4" />
+            <span>上一页</span>
+          </button>
+
+          <form onSubmit={handleJumpSubmit} className="flex items-center gap-1">
+            <input
+              type="number"
+              min={1}
+              max={totalPages}
+              aria-label="跳转页码"
+              value={pageInput}
+              onChange={(e) => setPageInput(e.target.value)}
+              className={`w-16 rounded-md border border-current/10 bg-transparent px-2 py-1 text-center text-xs focus:border-indigo-500 focus:outline-none ${theme.muted}`}
+            />
+            <button
+              type="submit"
+              className={`rounded-md px-2.5 py-1 text-xs font-medium ${theme.idleBtn}`}
+            >
+              跳转
+            </button>
+          </form>
+
+          <button
+            type="button"
+            disabled={loadingDoc || pageNumber >= totalPages}
+            onClick={() => goToPage(pageNumber + 1)}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${theme.idleBtn}`}
+          >
+            <span>下一页</span>
+            <ChevronRight className="h-4 w-4" />
+          </button>
+        </div>
+      </article>
     </div>
   );
 }

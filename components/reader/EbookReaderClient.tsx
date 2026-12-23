@@ -1574,6 +1574,8 @@ export function EbookReaderClient({
           {book.format === "PDF" ? (
             <PdfCanvasReader
               fileUrl={fileUrl}
+              title={book.title}
+              theme={themeCfg}
               initialPage={currentPdfPage}
               fallbackTotalPages={totalPdfPages}
               jumpTarget={pdfJumpTarget}
@@ -1605,6 +1607,17 @@ export function EbookReaderClient({
                 {/* Fixed-height Multi-column Pagination Viewport */}
                 <div
                   ref={paginatedViewportRef}
+                  onClick={(e) => {
+                    const sel = window.getSelection()?.toString().trim() ?? "";
+                    if (sel) return;
+                    const rect = e.currentTarget.getBoundingClientRect();
+                    const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
+                    if (relX <= 0.28) {
+                      goToPrevPage();
+                    } else if (relX >= 0.72) {
+                      goToNextPage();
+                    }
+                  }}
                   className="relative min-h-0 flex-1 overflow-hidden select-text"
                 >
                   {loadingChapter ? (
