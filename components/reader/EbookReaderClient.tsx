@@ -17,7 +17,7 @@ import {
   Edit3,
   FileText,
   List,
-  Plus,
+  Settings,
   Share2,
   Trash2,
   X,
@@ -298,14 +298,8 @@ export function EbookReaderClient({
   const [noteError, setNoteError] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
-  // Mobile quick-nav popup (tap screen center): auto-hides after 4s
-  const [mobileNavOpen, setMobileNavOpen] = useState<boolean>(false);
-  const mobileNavTimerRef = useRef<number | null>(null);
-  useEffect(() => {
-    return () => {
-      if (mobileNavTimerRef.current) window.clearTimeout(mobileNavTimerRef.current);
-    };
-  }, []);
+  // Right-side settings drawer (talebook-style shell: persistent bottom bar)
+  const [settingsOpen, setSettingsOpen] = useState<boolean>(false);
 
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const proseRef = useRef<HTMLDivElement | null>(null);
@@ -1250,27 +1244,7 @@ export function EbookReaderClient({
     );
   }, [content.toc, tocSearch]);
 
-  const armMobileNavTimer = () => {
-    if (mobileNavTimerRef.current) window.clearTimeout(mobileNavTimerRef.current);
-    mobileNavTimerRef.current = window.setTimeout(
-      () => setMobileNavOpen(false),
-      4000
-    );
-  };
-  const hideMobileNav = () => {
-    if (mobileNavTimerRef.current) window.clearTimeout(mobileNavTimerRef.current);
-    setMobileNavOpen(false);
-  };
-  const showMobileNav = () => {
-    setMobileNavOpen(true);
-    armMobileNavTimer();
-  };
-  const toggleMobileNav = () => {
-    if (mobileNavOpen) hideMobileNav();
-    else showMobileNav();
-  };
-
-  // Shared disabled logic for page-turn buttons (footer + mobile popup)
+  // Shared disabled logic for page-turn footer buttons
   const canPrevPage = !(
     loadingChapter ||
     (chapterPageIndex === 0 && (book.format === "MD" || currentChapterIndex <= 0))
@@ -1280,42 +1254,6 @@ export function EbookReaderClient({
     (chapterPageIndex >= pageMetrics.totalPages - 1 &&
       (book.format === "MD" || currentChapterIndex >= totalChapters - 1))
   );
-
-  // Mobile-only: tap the reading area to toggle the quick-nav popup.
-  // Page mode keeps edge zones for prev/next; center toggles the popup.
-  function handleWorkspaceTap(e: React.MouseEvent) {
-    if (tocOpen || notesOpen) return;
-    if (window.innerWidth >= 640) return;
-    const target = e.target as HTMLElement | null;
-    if (target && target.closest("a, button, input, textarea, select")) return;
-    const sel = window.getSelection()?.toString().trim() ?? "";
-    if (sel) return;
-
-    if (
-      readingMode === "page" &&
-      book.format !== "PDF" &&
-      paginatedViewportRef.current
-    ) {
-      const rect = paginatedViewportRef.current.getBoundingClientRect();
-      const inside =
-        e.clientX >= rect.left &&
-        e.clientX <= rect.right &&
-        e.clientY >= rect.top &&
-        e.clientY <= rect.bottom;
-      if (inside) {
-        const relX = (e.clientX - rect.left) / Math.max(1, rect.width);
-        if (relX <= 0.28) {
-          goToPrevPage();
-          return;
-        }
-        if (relX >= 0.72) {
-          goToNextPage();
-          return;
-        }
-      }
-    }
-    toggleMobileNav();
-  }
 
   function renderChapterNavBar(position: "top" | "bottom") {
     return (
@@ -1354,50 +1292,12 @@ export function EbookReaderClient({
     );
   }
 
-  return (
-    <div
-      className={`ebook-reader-viewport flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden ${themeCfg.pageBg}`}
-    >
-      {/* Top Reader Bar */}
-      <header
-        className={`z-30 flex flex-wrap items-center justify-between gap-1.5 border-b px-2 py-1.5 sm:gap-2 sm:px-4 sm:py-2.5 ${themeCfg.barBg} ${themeCfg.border}`}
-      >
-        <div className="flex min-w-0 items-center gap-2">
-          <Link
-            href={`/books/${book.publicId}`}
-            className={`hidden shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors sm:inline-flex sm:px-2.5 ${themeCfg.idleBtn}`}
-          >
-            <ArrowLeft className="h-3.5 w-3.5" />
-            <span className="sr-only sm:not-sr-only">返回详情</span>
-          </Link>
-
-          <span className="hidden rounded bg-indigo-600/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600 sm:inline dark:bg-indigo-400/20 dark:text-indigo-300">
-            {book.format}
-          </span>
-
-          <h1 className="truncate font-serif text-sm font-bold sm:text-base">
-            {book.title}
-          </h1>
-        </div>
-
-        {/* Controls — single scrollable row on mobile, wrapped on sm+.
-            `relative` makes this box the containing block for sr-only
-            (absolute) labels so overflow-x actually clips them. */}
-        <div className="relative flex flex-nowrap items-center gap-1 overflow-x-auto [&>*]:shrink-0 sm:flex-wrap sm:gap-1.5 sm:overflow-x-visible">
-          <button
-            type="button"
-            onClick={() => {
-              setTocOpen((v) => !v);
-              setNotesOpen(false);
-            }}
-            className={`hidden items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors sm:inline-flex ${
-              tocOpen ? themeCfg.activeBtn : themeCfg.idleBtn
-            }`}
-          >
-            <List className="h-3.5 w-3.5" />
-            <span>目录</span>
-          </button>
-
+  // Settings-drawer controls: font size / line height / reading mode / share.
+  // 目录 lives in the bottom bar; theme group lives in the bottom bar;
+  // bookmark & notes live in the top bar / notes drawer.
+  function renderSettingsControls() {
+    return (
+      <>
           {book.format !== "PDF" && (
             <>
               <div className="inline-flex items-center gap-0.5 rounded-lg border border-current/10 p-0.5">
@@ -1441,7 +1341,10 @@ export function EbookReaderClient({
                 <button
                   type="button"
                   aria-pressed={readingMode === "scroll"}
-                  onClick={() => changeReadingMode("scroll")}
+                  onClick={() => {
+                    changeReadingMode("scroll");
+                    setSettingsOpen(false);
+                  }}
                   className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                     readingMode === "scroll" ? themeCfg.activeBtn : themeCfg.idleBtn
                   }`}
@@ -1451,7 +1354,10 @@ export function EbookReaderClient({
                 <button
                   type="button"
                   aria-pressed={readingMode === "page"}
-                  onClick={() => changeReadingMode("page")}
+                  onClick={() => {
+                    changeReadingMode("page");
+                    setSettingsOpen(false);
+                  }}
                   className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
                     readingMode === "page" ? themeCfg.activeBtn : themeCfg.idleBtn
                   }`}
@@ -1462,22 +1368,6 @@ export function EbookReaderClient({
             </>
           )}
 
-          {/* Theme Switcher */}
-          <div className="inline-flex items-center gap-0.5 rounded-lg border border-current/10 p-0.5">
-            {(["light", "sepia", "dark"] as ReaderTheme[]).map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => changeTheme(t)}
-                className={`rounded-md px-2 py-1 text-xs font-medium transition-colors ${
-                  theme === t ? themeCfg.activeBtn : themeCfg.idleBtn
-                }`}
-              >
-                {THEME_STYLES[t].label}
-              </button>
-            ))}
-          </div>
-
           {/* Share Book Button */}
           <button
             type="button"
@@ -1485,145 +1375,72 @@ export function EbookReaderClient({
               setShareOpen(true);
               setTocOpen(false);
               setNotesOpen(false);
+              setSettingsOpen(false);
             }}
             className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
           >
             <Share2 className="h-3.5 w-3.5" />
-            <span className="sr-only sm:not-sr-only">分享</span>
+            <span>分享</span>
           </button>
+      </>
+    );
+  }
 
-          {/* Quick Bookmark / Note / Drawer (Authenticated Users Only) */}
+  return (
+    <div
+      className={`ebook-reader-viewport flex h-[100dvh] max-h-[100dvh] flex-col overflow-hidden ${themeCfg.pageBg}`}
+    >
+      {/* Top Reader Bar — minimal (talebook-style): back, title, progress, quick bookmark */}
+      <header
+        className={`z-30 flex h-12 shrink-0 items-center justify-between gap-2 border-b px-3 ${themeCfg.barBg} ${themeCfg.border}`}
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <Link
+            href={`/books/${book.publicId}`}
+            className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span className="sr-only sm:not-sr-only">返回详情</span>
+          </Link>
+
+          <span className="hidden rounded bg-indigo-600/15 px-1.5 py-0.5 text-[10px] font-bold text-indigo-600 sm:inline dark:bg-indigo-400/20 dark:text-indigo-300">
+            {book.format}
+          </span>
+
+          <h1 className="truncate font-serif text-sm font-bold sm:text-base">
+            {book.title}
+          </h1>
+        </div>
+
+        <div className="flex shrink-0 items-center gap-2">
           {isAuthenticated && (
-            <>
-              <button
-                type="button"
-                disabled={busyNote}
-                onClick={handleQuickAddBookmark}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
-              >
-                <Bookmark className="h-3.5 w-3.5" />
-                <span className="sr-only sm:not-sr-only">添加书签</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={openNewNoteComposer}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
-              >
-                <Plus className="h-3.5 w-3.5" />
-                <span className="sr-only sm:not-sr-only">新增笔记</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  setNotesOpen((v) => !v);
-                  setTocOpen(false);
-                }}
-                className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-                  notesOpen ? themeCfg.activeBtn : themeCfg.idleBtn
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" />
-                <span className="sr-only sm:not-sr-only">
-                  书签与笔记 ({notes.length})
-                </span>
-              </button>
-
-              {/* Live Progress & Auto-Save Status */}
-              <div className={`ml-1 flex items-center gap-2 pl-2 text-xs ${themeCfg.muted}`}>
-                <span className="font-semibold">已读 {progressPercent}%</span>
-                <span className="hidden items-center gap-1 sm:inline-flex">
-                  {saveStatus === "saving" ? (
-                    <span>保存中...</span>
-                  ) : saveStatus === "error" ? (
-                    <span className="text-rose-500">保存失败</span>
-                  ) : saveStatus === "saved" ? (
-                    <>
-                      <Check className="h-3 w-3 text-emerald-500" />
-                      <span>已自动保存</span>
-                    </>
-                  ) : (
-                    <span>进度已同步</span>
-                  )}
-                </span>
-              </div>
-            </>
+            <span className={`text-[11px] font-semibold ${themeCfg.muted}`}>
+              已读 {progressPercent}%
+            </span>
+          )}
+          {isAuthenticated && (
+            <button
+              type="button"
+              disabled={busyNote}
+              onClick={handleQuickAddBookmark}
+              aria-label="添加书签"
+              className={`inline-flex items-center rounded-lg px-2 py-1.5 text-xs font-medium transition-colors ${themeCfg.idleBtn}`}
+            >
+              <Bookmark className="h-3.5 w-3.5" />
+            </button>
           )}
         </div>
       </header>
 
       {/* Optional Toast */}
       {toast && (
-        <div className="pointer-events-none fixed right-5 top-20 z-50 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-medium text-white shadow-lg sm:top-16">
+        <div className="pointer-events-none fixed right-5 top-14 z-50 rounded-full bg-slate-900 px-4 py-1.5 text-xs font-medium text-white shadow-lg">
           {toast}
         </div>
       )}
 
-      {/* Mobile quick-nav popup — tap reading area center to toggle, auto-hides */}
-      {mobileNavOpen && (
-        <div
-          className={`fixed bottom-5 left-1/2 z-10 flex w-[calc(100%-2rem)] max-w-sm -translate-x-1/2 items-center justify-between gap-2 rounded-2xl border px-3 py-2.5 shadow-xl backdrop-blur sm:hidden ${themeCfg.barBg} ${themeCfg.border}`}
-        >
-          <div className="flex items-center gap-1.5">
-            <Link
-              href={`/books/${book.publicId}`}
-              onClick={hideMobileNav}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-medium ${themeCfg.idleBtn}`}
-            >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              <span>返回</span>
-            </Link>
-            <button
-              type="button"
-              onClick={() => {
-                setTocOpen(true);
-                setNotesOpen(false);
-                hideMobileNav();
-              }}
-              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-2 text-xs font-medium ${themeCfg.idleBtn}`}
-            >
-              <List className="h-3.5 w-3.5" />
-              <span>目录</span>
-            </button>
-          </div>
-
-          {readingMode === "page" && book.format !== "PDF" && (
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={!canPrevPage}
-                onClick={() => {
-                  goToPrevPage();
-                  armMobileNavTimer();
-                }}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
-              >
-                <ChevronLeft className="h-4 w-4" />
-                <span>上一页</span>
-              </button>
-              <button
-                type="button"
-                disabled={!canNextPage}
-                onClick={() => {
-                  goToNextPage();
-                  armMobileNavTimer();
-                }}
-                className={`inline-flex items-center gap-1 rounded-lg px-3 py-2 text-xs font-medium disabled:cursor-not-allowed disabled:opacity-40 ${themeCfg.idleBtn}`}
-              >
-                <span>下一页</span>
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-
       {/* Main Reader Workspace */}
-      <div
-        className="relative flex min-h-0 flex-1 overflow-hidden"
-        onClick={handleWorkspaceTap}
-      >
+      <div className="relative flex min-h-0 flex-1 overflow-hidden">
         {/* TOC Drawer */}
         {tocOpen && (
           <>
@@ -1816,9 +1633,9 @@ export function EbookReaderClient({
                   )}
                 </div>
 
-                {/* Fixed Page-Turn Footer Bar (desktop/tablet only; mobile uses center-tap popup) */}
+                {/* Fixed Page-Turn Footer Bar */}
                 <div
-                  className={`mt-4 hidden shrink-0 items-center justify-between gap-3 border-t pt-3 sm:flex ${themeCfg.border}`}
+                  className={`mt-4 flex shrink-0 items-center justify-between gap-3 border-t pt-3 ${themeCfg.border}`}
                 >
                   <button
                     type="button"
@@ -1944,15 +1761,30 @@ export function EbookReaderClient({
                   书签与笔记（{notes.length}）
                 </span>
                 <div className="flex items-center gap-1">
+                  {isAuthenticated && (
+                    <button
+                      type="button"
+                      disabled={busyNote}
+                      onClick={handleQuickAddBookmark}
+                      aria-label="添加书签"
+                      className={`rounded-lg px-2 py-1 text-xs font-medium ${themeCfg.idleBtn}`}
+                    >
+                      <Bookmark className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {
-                      setComposerOpen((v) => !v);
-                      setNoteError(null);
+                      if (composerOpen) {
+                        setComposerOpen(false);
+                        setNoteError(null);
+                      } else {
+                        openNewNoteComposer();
+                      }
                     }}
                     className={`rounded-lg px-2.5 py-1 text-xs font-medium ${themeCfg.activeBtn}`}
                   >
-                    {composerOpen ? "收起" : "+ 新建"}
+                    {composerOpen ? "收起" : "新增笔记"}
                   </button>
                   <button
                     type="button"
@@ -2163,7 +1995,152 @@ export function EbookReaderClient({
             </aside>
           </>
         )}
+
+        {/* Settings drawer (talebook-style right panel) */}
+        {settingsOpen && (
+          <>
+            <div
+              className="fixed inset-0 z-30 bg-black/20"
+              onClick={() => setSettingsOpen(false)}
+            />
+            <aside
+              className={`fixed right-0 top-0 z-40 flex h-[calc(100%-3.5rem)] w-80 max-w-[85vw] flex-col border-l shadow-xl ${themeCfg.barBg} ${themeCfg.border}`}
+            >
+              <div
+                className={`flex items-center justify-between border-b px-4 py-3 ${themeCfg.border}`}
+              >
+                <span className="font-serif text-sm font-bold">设置</span>
+                <button
+                  type="button"
+                  onClick={() => setSettingsOpen(false)}
+                  className={`rounded-md p-1 ${themeCfg.idleBtn}`}
+                  aria-label="关闭设置"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+              <div className="flex-1 space-y-5 overflow-y-auto p-4">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {renderSettingsControls()}
+                </div>
+
+                {/* Reading progress & autosave status (authenticated readers only) */}
+                {isAuthenticated && (
+                  <div className={`space-y-1.5 border-t pt-3 text-xs ${themeCfg.border}`}>
+                    <div className={`flex items-center justify-between ${themeCfg.muted}`}>
+                      <span>阅读进度</span>
+                      <span className="font-semibold">已读 {progressPercent}%</span>
+                    </div>
+                    <div className={`flex items-center justify-between ${themeCfg.muted}`}>
+                      <span>自动保存</span>
+                      <span>
+                        {saveStatus === "saving" ? (
+                          "保存中..."
+                        ) : saveStatus === "error" ? (
+                          <span className="text-rose-500">保存失败</span>
+                        ) : saveStatus === "saved" ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Check className="h-3 w-3 text-emerald-500" />
+                            已自动保存
+                          </span>
+                        ) : (
+                          "进度已同步"
+                        )}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {book.format === "PDF" && (
+                  <p className={`text-xs ${themeCfg.muted}`}>
+                    PDF 使用画布控件翻页：通过工具栏输入页码或使用上一页 / 下一页。
+                  </p>
+                )}
+              </div>
+            </aside>
+          </>
+        )}
       </div>
+
+      {/* Thin reading progress line */}
+      <div className="h-0.5 w-full shrink-0 bg-black/10">
+        <div
+          className="h-full bg-indigo-600 transition-all duration-300"
+          style={{ width: `${Math.min(100, Math.max(0, progressPercent))}%` }}
+        />
+      </div>
+
+      {/* Persistent bottom control bar (talebook-style) — above drawer backdrops so it stays tappable */}
+      <nav
+        aria-label="阅读控制栏"
+        className={`relative z-[45] flex h-14 shrink-0 items-center justify-around gap-1 border-t px-2 ${themeCfg.barBg} ${themeCfg.border}`}
+      >
+        <button
+          type="button"
+          onClick={() => {
+            setTocOpen((v) => !v);
+            setNotesOpen(false);
+            setSettingsOpen(false);
+          }}
+          className={`flex flex-col items-center gap-0.5 rounded-lg px-2.5 py-1 text-[10px] font-medium transition-colors ${
+            tocOpen ? themeCfg.activeBtn : themeCfg.idleBtn
+          }`}
+        >
+          <List className="h-4 w-4" />
+          <span>目录</span>
+        </button>
+
+        {/* Theme switcher */}
+        <div className="inline-flex items-center gap-0.5 rounded-lg border border-current/10 p-0.5">
+          {(["light", "sepia", "dark"] as ReaderTheme[]).map((t) => (
+            <button
+              key={t}
+              type="button"
+              aria-pressed={theme === t}
+              onClick={() => changeTheme(t)}
+              className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
+                theme === t ? themeCfg.activeBtn : themeCfg.idleBtn
+              }`}
+            >
+              {THEME_STYLES[t].label}
+            </button>
+          ))}
+        </div>
+
+        {isAuthenticated && (
+          <button
+            type="button"
+            onClick={() => {
+              setNotesOpen((v) => !v);
+              setTocOpen(false);
+              setSettingsOpen(false);
+            }}
+            aria-label="书签与笔记"
+            className={`flex flex-col items-center gap-0.5 rounded-lg px-2.5 py-1 text-[10px] font-medium transition-colors ${
+              notesOpen ? themeCfg.activeBtn : themeCfg.idleBtn
+            }`}
+          >
+            <FileText className="h-4 w-4" />
+            <span>笔记{notes.length > 0 ? ` (${notes.length})` : ""}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => {
+            setSettingsOpen((v) => !v);
+            setTocOpen(false);
+            setNotesOpen(false);
+          }}
+          className={`flex flex-col items-center gap-0.5 rounded-lg px-2.5 py-1 text-[10px] font-medium transition-colors ${
+            settingsOpen ? themeCfg.activeBtn : themeCfg.idleBtn
+          }`}
+        >
+          <Settings className="h-4 w-4" />
+          <span>设置</span>
+        </button>
+      </nav>
+
       {shareOpen && (
         <BookShareModal book={book} onClose={() => setShareOpen(false)} />
       )}

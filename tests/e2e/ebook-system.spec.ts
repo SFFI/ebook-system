@@ -611,10 +611,13 @@ test.describe.serial("Ebook Reading & Management System E2E", () => {
     await expect(page.locator(".ebook-prose")).toBeVisible();
     await page.getByRole("button", { name: "下一章" }).first().click();
     await page.getByRole("button", { name: "夜间" }).click();
+    // Font size moved into the settings drawer (persistent bottom bar shell)
+    await page.getByRole("button", { name: "设置" }).click();
     await page.getByRole("button", { name: "A+" }).click();
     await expect(page.getByText(/已读 \d+%/).first()).toBeVisible();
 
-    // Add a reading note & bookmark
+    // Add a reading note (notes drawer opens from the bottom bar)
+    await page.getByRole("button", { name: "书签与笔记" }).click();
     await page.getByRole("button", { name: "新增笔记" }).click();
     await page
       .locator('textarea')
@@ -946,6 +949,7 @@ test.describe.serial("Ebook Reading & Management System E2E", () => {
     expect(viewportLock.docScrollable).toBe(false);
 
     // Switch to Page-Turn mode -> verify dynamic multi-page pagination & prev/next navigation
+    await page.getByRole("button", { name: "设置" }).click();
     await page.getByRole("button", { name: "翻页", exact: true }).click();
     await expect(page.getByTestId("paginated-reader-article")).toBeVisible();
     await expect(page.getByTestId("paginated-page-indicator")).toHaveText(
@@ -972,6 +976,7 @@ test.describe.serial("Ebook Reading & Management System E2E", () => {
     await page.getByRole("button", { name: "关闭目录" }).click();
 
     // Switch back to Scroll mode
+    await page.getByRole("button", { name: "设置" }).click();
     await page.getByRole("button", { name: "滚动", exact: true }).click();
     await expect(
       page.getByRole("heading", { name: "第二章 翻页测试续章" })
