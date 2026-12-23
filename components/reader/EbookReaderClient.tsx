@@ -1413,6 +1413,23 @@ export function EbookReaderClient({
         </div>
 
         <div className="flex shrink-0 items-center gap-2">
+          {/* Theme switcher — top-right, left of reading progress */}
+          <div className="inline-flex items-center gap-0.5 rounded-lg border border-current/10 p-0.5">
+            {(["light", "sepia", "dark"] as ReaderTheme[]).map((t) => (
+              <button
+                key={t}
+                type="button"
+                aria-pressed={theme === t}
+                onClick={() => changeTheme(t)}
+                className={`rounded-md px-1.5 py-1 text-[11px] font-medium transition-colors ${
+                  theme === t ? themeCfg.activeBtn : themeCfg.idleBtn
+                }`}
+              >
+                {THEME_STYLES[t].label}
+              </button>
+            ))}
+          </div>
+
           {isAuthenticated && (
             <span className={`text-[11px] font-semibold ${themeCfg.muted}`}>
               已读 {progressPercent}%
@@ -2089,23 +2106,6 @@ export function EbookReaderClient({
           <List className="h-4 w-4" />
           <span>目录</span>
         </button>
-
-        {/* Theme switcher */}
-        <div className="inline-flex items-center gap-0.5 rounded-lg border border-current/10 p-0.5">
-          {(["light", "sepia", "dark"] as ReaderTheme[]).map((t) => (
-            <button
-              key={t}
-              type="button"
-              aria-pressed={theme === t}
-              onClick={() => changeTheme(t)}
-              className={`rounded-md px-2 py-1 text-[10px] font-medium transition-colors ${
-                theme === t ? themeCfg.activeBtn : themeCfg.idleBtn
-              }`}
-            >
-              {THEME_STYLES[t].label}
-            </button>
-          ))}
-        </div>
 
         {isAuthenticated && (
           <button
