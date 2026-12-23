@@ -22,7 +22,6 @@ interface PdfCanvasReaderProps {
   onPageChange?: (pageNumber: number, totalPages: number) => void;
 }
 
-const BASE_SCALE = 1.35;
 const MIN_ZOOM = 0.75;
 const MAX_ZOOM = 2.0;
 const ZOOM_STEP = 0.25;
@@ -37,6 +36,7 @@ export function PdfCanvasReader({
   onPageChange,
 }: PdfCanvasReaderProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const docRef = useRef<PDFDocumentProxy | null>(null);
   const renderTaskRef = useRef<RenderTask | null>(null);
   const onPageChangeRef = useRef(onPageChange);
@@ -56,6 +56,8 @@ export function PdfCanvasReader({
   const [renderingPage, setRenderingPage] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [docVersion, setDocVersion] = useState<number>(0);
+  // Bumped by ResizeObserver so the fit-to-container scale recomputes
+  const [sizeTick, setSizeTick] = useState<number>(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,6 +140,15 @@ export function PdfCanvasReader({
     setPageInput(String(target));
   }, [jumpTarget, totalPages]);
 
+  // Recompute the fit-to-container scale whenever the viewport resizes
+  useEffect(() => {
+    const el = contentRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSizeTick((t) => t + 1));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   useEffect(() => {
     const pdfDoc = docRef.current;
     if (!pdfDoc || loadingDoc) return;
@@ -162,7 +173,17 @@ export function PdfCanvasReader({
         const page = await docRef.current.getPage(pageNumber);
         if (cancelled) return;
 
-        const viewport = page.getViewport({ scale: BASE_SCALE * zoom });
+        // Fit the whole page into the visible area by default; the zoom
+        // control multiplies the fit scale (100% = entire page visible).
+        const base = page.getViewport({ scale: 1 });
+        const el = contentRef.current;
+        const cw = el?.clientWidth ?? 0;
+        const ch = el?.clientHeight ?? 0;
+        const fit =
+          cw > 0 && ch > 0
+            ? Math.max(0.1, Math.min((cw - 8) / base.width, (ch - 8) / base.height))
+            : 1;
+        const viewport = page.getViewport({ scale: fit * zoom });
         const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
         canvas.width = Math.floor(viewport.width * dpr);
         canvas.height = Math.floor(viewport.height * dpr);
@@ -195,7 +216,7 @@ export function PdfCanvasReader({
     return () => {
       cancelled = true;
     };
-  }, [docVersion, pageNumber, totalPages, zoom, loadingDoc]);
+  }, [docVersion, pageNumber, totalPages, zoom, loadingDoc, sizeTick]);
 
   const goToPage = useCallback(
     (target: number) => {
@@ -258,6 +279,7 @@ export function PdfCanvasReader({
 
         {/* Canvas viewport — edge zones turn pages (same as text reader) */}
         <div
+          ref={contentRef}
           onClick={(e) => {
             const sel = window.getSelection()?.toString().trim() ?? "";
             if (sel) return;
@@ -269,10 +291,10 @@ export function PdfCanvasReader({
               if (!loadingDoc && pageNumber < totalPages) goToPage(pageNumber + 1);
             }
           }}
-          className="relative min-h-0 flex-1 overflow-auto overscroll-contain select-text"
+          className="relative flex min-h-0 flex-1 overflow-auto overscroll-contain select-text"
         >
         {loadingDoc && (
-          <div className="flex h-full items-center justify-center">
+          <div className="flex h-full w-full items-center justify-center">
             <div className="flex items-center gap-3 rounded-xl bg-white px-5 py-3 text-sm text-slate-700 shadow">
               <span className="h-4 w-4 animate-spin rounded-full border-2 border-indigo-600 border-t-transparent" />
               <span>正在加载 PDF 文档...</span>
@@ -287,8 +309,8 @@ export function PdfCanvasReader({
         )}
 
         <div
-          className={`mx-auto flex w-fit justify-center ${
-            loadingDoc || error ? "hidden" : "block"
+          className={`m-auto flex w-fit ${
+            loadingDoc || error ? "hidden" : ""
           }`}
         >
           <div className="relative rounded-sm bg-white shadow-lg">
